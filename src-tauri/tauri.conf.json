@@ -1,6 +1,6 @@
 {
   "productName": "VoiceType",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "identifier": "app.voicetype.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -42,6 +42,7 @@
     }
   },
   "bundle": {
+    "publisher": "mjone2025",
     "active": true,
     "targets": [
       "nsis"

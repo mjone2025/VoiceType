@@ -19,6 +19,8 @@
   Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.11">v0.2.11</a> · <a href="docs/install.md#ai에게-설치를-맡길-때">AI에게 설치 맡기기</a>
 </p>
 
+공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [다운로드한 파일 확인하기](docs/install.md#다운로드만-검증할-때)
+
 ## 처음 설정
 
 마이크와 인터넷 연결, 본인의 [OpenAI API 키](docs/openai.md#api-키-만들기)가 필요합니다.
