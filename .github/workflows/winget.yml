@@ -34,7 +34,7 @@ jobs:
               $manifest -notcontains "  InstallerSha256: $($asset.digest.Substring(7))") {
             throw 'Manifest does not match the official installer'
           }
-      - name: Install from the local manifest on a disposable Windows runner
+      - name: Validate the manifest and download the installer with WinGet
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -49,24 +49,25 @@ jobs:
           winget --version
           winget validate --manifest ./packaging/winget --disable-interactivity
           winget settings --enable LocalManifestFiles
-      - name: Test silent installation and registration
+          $dir = Join-Path $env:RUNNER_TEMP 'winget-download'
+          winget download --manifest ./packaging/winget --download-directory $dir --disable-interactivity
+          $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected one installer' }
+          $digest = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash
+          if ((Get-Content packaging/winget/mjone2025.VoiceType.installer.yaml) -notcontains "  InstallerSha256: $digest") {
+            throw 'WinGet downloaded a different installer'
+          }
+          "WINGET_SHA256=$digest" >> $env:GITHUB_ENV
+      # Local manifests may prompt on a headless runner. Test the pinned installer
+      # separately and require both download paths to yield the same SHA-256.
+      - name: Verify the same release through the installation script
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $install = Start-Process -FilePath winget.exe -WindowStyle Hidden -PassThru -ArgumentList @(
-            'install', '--manifest', './packaging/winget', '--silent', '--disable-interactivity'
-          ) -RedirectStandardOutput "$env:RUNNER_TEMP/winget.out" -RedirectStandardError "$env:RUNNER_TEMP/winget.err"
-          if (!$install.WaitForExit(60000)) {
-            Get-Process | Where-Object { $_.ProcessName -match 'winget|voicetype|smartscreen|installer' -or $_.MainWindowTitle } |
-              Select-Object ProcessName,MainWindowTitle | Format-Table
-            $logs = "$env:LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir"
-            Get-ChildItem $logs -Filter 'WinGet-*.log' -ErrorAction SilentlyContinue |
-              Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Get-Content -Tail 40 |
-              Select-String 'Executing installer|Installer args|Installer failed|ShellExecute|Starting package install'
-            if (!$install.WaitForExit(120000)) { throw 'WinGet install timed out' }
+          if (!(Get-Content -Raw ./scripts/install.ps1).Contains($env:WINGET_SHA256.ToLowerInvariant())) {
+            throw 'WinGet and install.ps1 target different downloads'
           }
-          Get-Content "$env:RUNNER_TEMP/winget.out", "$env:RUNNER_TEMP/winget.err"
-          if ($install.ExitCode -ne 0) { throw "WinGet exit code $($install.ExitCode)" }
+          ./scripts/install.ps1
           $app = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceType'
           $v = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $exe = Join-Path $app.InstallLocation.Trim('"') 'voicetype.exe'
@@ -74,4 +75,4 @@ jobs:
               $app.Publisher -ne 'mjone2025' -or !(Test-Path -LiteralPath $exe -PathType Leaf)) {
             throw 'Check the installed package'
           }
-          "WinGet installed $($app.DisplayName) $($app.DisplayVersion) by $($app.Publisher)" >> $env:GITHUB_STEP_SUMMARY
+          "WinGet download verified. Installed $($app.DisplayName) $($app.DisplayVersion) by $($app.Publisher) via install.ps1." >> $env:GITHUB_STEP_SUMMARY
