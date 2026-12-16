@@ -264,7 +264,8 @@ select {
   align-items: flex-start;
   font-weight: 400;
 }
-.consent input {
+.consent input,
+.term-options input {
   accent-color: var(--green);
   margin: 2px 0;
   width: 17px;
@@ -283,6 +284,17 @@ select {
 }
 #cleanup-hint {
   margin: -4px 0 9px;
+}
+.term-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0 0 10px;
+}
+.term-options label {
+  min-height: 28px;
+  gap: 7px;
+  font-size: 13px;
 }
 .cleanup-example {
   display: flex;

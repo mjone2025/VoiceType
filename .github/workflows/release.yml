@@ -137,7 +137,7 @@ jobs:
             echo
             echo "[처음 설정]($base#readme) · [API 키 발급]($base/blob/main/docs/openai.md) · [설치 파일 검증]($base/blob/main/docs/install.md)"
             echo
-            echo "음성을 OpenAI로 전송하며 API 사용료가 발생합니다. 환자 정보나 비밀번호는 말하지 마세요."
+            echo "음성을 OpenAI로 전송하며 API 사용료가 발생합니다. 개인정보나 비밀번호는 말하지 마세요."
             echo
             echo "SHA-256"
             echo

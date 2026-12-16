@@ -31,6 +31,8 @@ type Config = {
   mic: string;
   language: string;
   cleanup: boolean;
+  englishDevTerms: boolean;
+  englishMedicalTerms: boolean;
   enabled: boolean;
   prompt: string;
 };
@@ -340,16 +342,30 @@ function Overlay() {
   );
 }
 
-function CleanupExample() {
+function CleanupExample({ englishDevTerms, englishMedicalTerms }: Config) {
   return (
     <figure className="cleanup-example">
       <figcaption>예시</figcaption>
       <dl>
         <dt>문장교정 전</dt>
-        <dd>어 에이피아이 연결이 안되요 확인해 주실수있나요</dd>
+        <dd>
+          {englishMedicalTerms
+            ? "어 고혈압 용어집을 깃허브에 올려 주실수있나요"
+            : "어 에이피아이 연결이 안되요 확인해 주실수있나요"}
+        </dd>
         <dt>문장교정 후</dt>
         <dd>
-          <strong>API</strong> 연결이 <strong>안 돼요.</strong> 확인해{" "}
+          {englishMedicalTerms ? (
+            <>
+              <strong>hypertension</strong> 용어집을{" "}
+              {englishDevTerms ? <strong>GitHub</strong> : "깃허브"}에 올려{" "}
+            </>
+          ) : (
+            <>
+              {englishDevTerms ? <strong>API</strong> : "에이피아이"} 연결이{" "}
+              <strong>안 돼요.</strong> 확인해{" "}
+            </>
+          )}
           <strong>주실 수 있나요?</strong>
         </dd>
       </dl>
@@ -505,7 +521,7 @@ function Settings() {
                     포함 약 70원
                   </span>
                   <br />
-                  개인정보나 환자 정보는 말하지 마세요. 앱은 음성과 전사문을
+                  개인정보나 비밀번호는 말하지 마세요. 앱은 음성과 전사문을
                   저장하지 않습니다.
                 </p>
               </span>
@@ -584,7 +600,29 @@ function Settings() {
               <br />
               빠른 입력을 원하시면 문장교정을 꺼 두세요.
             </p>
-            <CleanupExample />
+            {cfg.cleanup && (
+              <div className="term-options" role="group" aria-label="전문 용어 표기">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={cfg.englishDevTerms}
+                    onChange={(e) => update({ englishDevTerms: e.target.checked })}
+                  />
+                  개발 용어 영어 표기
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={cfg.englishMedicalTerms}
+                    onChange={(e) =>
+                      update({ englishMedicalTerms: e.target.checked })
+                    }
+                  />
+                  의학·치의학 용어 영어 표기
+                </label>
+              </div>
+            )}
+            <CleanupExample {...cfg} />
             {cfg.cleanup && (
               <>
                 <label className="prompt-label" htmlFor="prompt">
@@ -625,6 +663,9 @@ function Settings() {
               ) : (
                 "저장하면 다음 받아쓰기부터 원문을 입력합니다."
               )
+            ) : cfg.englishDevTerms !== initial.cfg.englishDevTerms ||
+              cfg.englishMedicalTerms !== initial.cfg.englishMedicalTerms ? (
+              "설정을 저장하면 문장교정에 선택한 용어 표기를 적용합니다."
             ) : (
               <>
                 <ShieldCheck />

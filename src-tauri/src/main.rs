@@ -48,9 +48,18 @@ struct Settings {
     language: String,
     mic: String,
     cleanup: bool,
+    #[serde(default = "default_english_dev_terms")]
+    english_dev_terms: bool,
+    #[serde(default)]
+    english_medical_terms: bool,
     prompt: String,
     enabled: bool,
 }
+
+fn default_english_dev_terms() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -59,6 +68,8 @@ impl Default for Settings {
             language: "ko".into(),
             mic: String::new(),
             cleanup: true,
+            english_dev_terms: default_english_dev_terms(),
+            english_medical_terms: false,
             prompt: String::new(),
             enabled: false,
         }
@@ -538,6 +549,35 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn term_defaults_also_apply_to_settings_without_choices() {
+        let fresh = Settings::default();
+        assert!(fresh.english_dev_terms && !fresh.english_medical_terms);
+        let old = json!({
+            "shortcut":"F8", "mode":"toggle", "language":"ko", "mic":"demo",
+            "cleanup":false, "prompt":"말투 유지", "enabled":true
+        });
+        let mut state = State::default();
+        state.restore(serde_json::from_value(old.clone()).unwrap());
+        let mut expected = old;
+        expected["englishDevTerms"] = json!(true);
+        expected["englishMedicalTerms"] = json!(false);
+        assert_eq!(serde_json::to_value(state.cfg).unwrap(), expected);
+    }
+
+    #[test]
+    fn disabling_cleanup_does_not_reset_term_choices() {
+        let cfg = Settings {
+            cleanup: false,
+            english_dev_terms: false,
+            english_medical_terms: true,
+            ..Settings::default()
+        };
+        let saved = serde_json::to_vec(&cfg).unwrap();
+        let restored: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(!restored.cleanup && !restored.english_dev_terms && restored.english_medical_terms);
+    }
+
     #[test]
     fn recording_requires_a_distinct_second_press() {
         let (mut session, mut rx) = Session::start();

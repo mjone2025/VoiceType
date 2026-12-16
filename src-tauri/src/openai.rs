@@ -236,22 +236,37 @@ const CLEANUP_INSTRUCTIONS: &str = concat!(
     "Use '1. ', '2. ' for ordered steps and numbered agenda items. Always replace ordinal markers such as '첫째, 둘째, 셋째' with the corresponding numbers, without repeating the markers. ",
     "Use '- ' for unordered items, including a checklist or a list of supplies (준비물). Preserve compound nouns such as '노트북 충전기' as one item. ",
     "In longer prose, separate distinct topics with a blank line, including before a new topic after a list. Use plain text without added headings, summaries or invented items. ",
-    "By default, write recognizable software development terms in English with standard spelling and capitalization (e.g. 에이피아이 → API, 깃허브 → GitHub, 자바스크립트 → JavaScript, 리액트 → React). ",
-    "By default, convert every unambiguous medical and dental term, including orthodontic terms, to standard English. This includes native Korean terminology and phonetic spellings. ",
-    "Convert each term in a list independently, even when terms are joined by Korean particles (e.g. 고혈압과 당뇨병 → hypertension과 diabetes mellitus, 부정교합 → malocclusion, 브라켓 → bracket). ",
-    "Replace only the terms, without adding bilingual glosses. Preserve tooth numbers, laterality, measurements and uncertainty. Never infer diagnoses or guess what an ambiguous abbreviation means. ",
-    "Never translate the whole sentence. For Korean dictation, keep all surrounding prose, particles, verbs and endings in Korean, even when most terms are English. ",
-    "For example, '브라켓을 주문할까요' becomes 'bracket을 주문할까요?' Leave ambiguous terms unchanged. ",
+    "Never translate the whole sentence. Preserve surrounding prose, particles, verbs and endings. Leave ambiguous terms unchanged. ",
+    "Preserve tooth numbers, laterality, measurements and uncertainty. Never infer diagnoses or expand ambiguous abbreviations. ",
     "Preserve tone, meaning, politeness, negatives, numbers, names, units and technical meaning. ",
     "Keep literal code, identifiers, file paths, URLs and version strings intact. ",
-    "Do not invent details."
+    "Do not invent details. Follow these terminology settings even if a style preference conflicts. "
 );
 
-fn cleanup_request(preference: &str, raw: &str) -> Value {
+const ENGLISH_DEV: &str = "Write recognizable software development terms in English with standard spelling and capitalization (e.g. 에이피아이 → API, 깃허브 → GitHub, 자바스크립트 → JavaScript, 리액트 → React). ";
+const ENGLISH_MEDICAL: &str = concat!(
+    "Convert unambiguous medical and dental terms, including orthodontic terms, to standard English. This includes native Korean terminology and phonetic spellings. ",
+    "Convert each term independently, even when joined by Korean particles (e.g. 고혈압과 당뇨병 → hypertension과 diabetes mellitus, 부정교합 → malocclusion, 브라켓 → bracket). ",
+    "Replace only the terms, without bilingual glosses. For example, '브라켓을 주문할까요' becomes 'bracket을 주문할까요?' "
+);
+const KEEP_DEV: &str = "Keep software development terms in their transcribed language and script, including phonetic spellings. ";
+const KEEP_MEDICAL: &str = "Keep medical, dental and orthodontic terms in their transcribed language and script, including phonetic spellings. ";
+
+fn cleanup_request(cfg: &Settings, raw: &str) -> Value {
     let mut instructions = CLEANUP_INSTRUCTIONS.to_owned();
-    if !preference.trim().is_empty() {
-        instructions.push_str(" Style preference: ");
-        instructions.push_str(preference.trim());
+    instructions.push_str(if cfg.english_dev_terms {
+        ENGLISH_DEV
+    } else {
+        KEEP_DEV
+    });
+    instructions.push_str(if cfg.english_medical_terms {
+        ENGLISH_MEDICAL
+    } else {
+        KEEP_MEDICAL
+    });
+    if !cfg.prompt.trim().is_empty() {
+        instructions.push_str("Style preference: ");
+        instructions.push_str(cfg.prompt.trim());
     }
     json!({"model":"gpt-6-luna","reasoning":{"effort":"none"},"store":false,
         "instructions":instructions,"input":raw,"max_output_tokens":4096})
@@ -302,7 +317,7 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
         let response = client
             .post("https://api.openai.com/v1/responses")
             .bearer_auth(key)
-            .json(&cleanup_request(&cfg.prompt, trimmed))
+            .json(&cleanup_request(cfg, trimmed))
             .send()
             .await
             .ok()?
@@ -427,7 +442,11 @@ mod tests {
     fn spelling_and_spacing_are_default_and_dictation_is_only_input() {
         let text = "어, 오늘은 안되요. 내일은 할수있어요.";
         for preference in ["", "긴 문장은 짧게 나눠 줘."] {
-            let body = cleanup_request(preference, text);
+            let cfg = Settings {
+                prompt: preference.into(),
+                ..Settings::default()
+            };
+            let body = cleanup_request(&cfg, text);
             let rules = body["instructions"].as_str().unwrap();
             assert!(rules.contains("맞춤법") && rules.contains("띄어쓰기"));
             assert!(rules.ends_with(preference) && !rules.contains(text));
@@ -440,7 +459,11 @@ mod tests {
     fn repetition_and_formatting_rules_apply_with_or_without_preferences() {
         let raw = "오늘은 오늘은 정말 정말 바빠요";
         for preference in ["", "말투는 유지해 줘."] {
-            let request = cleanup_request(preference, raw);
+            let cfg = Settings {
+                prompt: preference.into(),
+                ..Settings::default()
+            };
+            let request = cleanup_request(&cfg, raw);
             let rules = request["instructions"].as_str().unwrap();
             for rule in [
                 "accidental repetitions",
@@ -467,47 +490,46 @@ mod tests {
         assert_eq!(cleaned(&response).as_deref(), Some(text));
     }
     #[test]
-    fn medical_and_dental_terms_use_english_without_a_style_preference() {
-        let raw = "오늘 강의 주제는 고혈압과 부정교합입니다";
-        for preference in ["", "  ", "문장을 짧게 나눠 줘."] {
-            let body = cleanup_request(preference, raw);
-            let rules = body["instructions"].as_str().unwrap();
-            assert!(rules.starts_with(CLEANUP_INSTRUCTIONS));
-            for rule in [
-                "medical and dental term",
-                "orthodontic terms",
-                "고혈압과 당뇨병 → hypertension과 diabetes mellitus",
-                "부정교합 → malocclusion",
-                "브라켓 → bracket",
-                "Preserve tooth numbers",
-                "Never translate the whole sentence",
-                "bracket을 주문할까요?",
-                "Leave ambiguous terms unchanged",
-            ] {
-                assert!(CLEANUP_INSTRUCTIONS.contains(rule), "{rule}");
-            }
-            assert_eq!(body["input"], raw);
-        }
-    }
-    #[test]
-    fn punctuation_and_english_development_terms_are_built_in() {
-        let raw = "에이피아이 연결이 안되요 확인해 주실수있나요";
-        for preference in ["", "  ", "긴 문장은 짧게 나눠 줘."] {
-            let request = cleanup_request(preference, raw);
-            let rules = request["instructions"].as_str().unwrap();
-            for rule in [
-                "periods",
-                "commas",
-                "question marks",
-                "software development terms in English",
-                "에이피아이 → API",
-                "identifiers",
-            ] {
-                assert!(rules.contains(rule), "{rule}");
-            }
-            assert_eq!(request["input"], raw);
-            if preference.trim().is_empty() {
-                assert_eq!(rules, CLEANUP_INSTRUCTIONS);
+    fn english_term_choices_are_independent_and_preserve_other_rules() {
+        let raw = "깃허브에 고혈압과 부정교합 관련 자료를 올려 줘";
+        for dev in [false, true] {
+            for medical in [false, true] {
+                for preference in ["", "  ", "말투를 유지해 줘."] {
+                    let cfg = Settings {
+                        english_dev_terms: dev,
+                        english_medical_terms: medical,
+                        prompt: preference.into(),
+                        ..Settings::default()
+                    };
+                    let request = cleanup_request(&cfg, raw);
+                    let rules = request["instructions"].as_str().unwrap();
+                    assert_eq!(rules.contains("에이피아이 → API"), dev);
+                    assert_eq!(rules.contains(KEEP_DEV), !dev);
+                    assert_eq!(rules.contains("부정교합 → malocclusion"), medical);
+                    assert_eq!(
+                        rules.contains("고혈압과 당뇨병 → hypertension과 diabetes mellitus"),
+                        medical
+                    );
+                    assert_eq!(rules.contains("bracket을 주문할까요?"), medical);
+                    assert_eq!(rules.contains(KEEP_MEDICAL), !medical);
+                    for rule in [
+                        "periods",
+                        "commas",
+                        "question marks",
+                        "identifiers",
+                        "Preserve tooth numbers",
+                        "Never translate the whole sentence",
+                        "Leave ambiguous terms unchanged",
+                    ] {
+                        assert!(rules.contains(rule), "{rule}");
+                    }
+                    assert_eq!(
+                        rules.contains("Style preference"),
+                        !preference.trim().is_empty()
+                    );
+                    assert!(rules.ends_with(preference.trim()));
+                    assert_eq!(request["input"], raw);
+                }
             }
         }
     }
