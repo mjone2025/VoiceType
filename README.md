@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.14/VoiceType_0.2.14_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.14">v0.2.14</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.15/VoiceType_0.2.15_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.15">v0.2.15</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
 
-이미 설치했다면 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 실행하세요. [업데이트 방법](docs/install.md#업데이트)
+v0.2.14 이하에서는 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 한 번 실행하세요. 이후에는 설정 창에서 **업데이트 확인**을 누르면 됩니다. [업데이트 방법](docs/install.md#업데이트)
 
 <a name="처음-설정"></a>
 
@@ -31,7 +31,7 @@
 
 ![빠른 시작. OpenAI API Keys에서 Create new secret key로 키를 만들고 Copy를 누릅니다. VoiceType의 OpenAI API 키 칸을 클릭하고 Ctrl + V로 붙여넣으면 키가 가려집니다. 받아쓰기를 켜고 원하는 단축키를 지정한 뒤 저장하면 다음 실행부터 키를 자동으로 사용합니다.](docs/images/voicetype-setup.png)
 
-- 코드 서명이 없어 Windows에서 게시자 확인 경고가 뜰 수 있습니다.
+- Windows 게시자 서명이 없어 설치할 때 경고가 뜰 수 있습니다. 앱에서 업데이트할 때는 설치 파일의 서명과 버전을 확인합니다.
 - 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [설치 파일 위변조 확인 방법](docs/install.md#다운로드만-검증할-때)
 - [실제 설정 화면 보기 · Ctrl + Shift를 지정한 예시](docs/images/settings.png)
 
