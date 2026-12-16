@@ -132,7 +132,7 @@ mod tests {
                 m.push(-0.5, &mut buf);
             }
             assert_eq!(buf.len(), 48000);
-            assert!(buf.chunks_exact(2).all(|s| s == [0, 192]));
+            assert!(buf.as_chunks::<2>().0.iter().all(|s| *s == [0, 192]));
         }
     }
 }

@@ -321,7 +321,7 @@ async fn record(
             frame=mic.frames.recv()=>{
                 let pcm=frame.ok_or(MIC)?;
                 started=true;
-                let peak=pcm.chunks_exact(2).map(|b|i16::from_le_bytes([b[0],b[1]]).unsigned_abs()).max().unwrap_or(0);
+                let peak=pcm.as_chunks::<2>().0.iter().map(|b|i16::from_le_bytes(*b).unsigned_abs()).max().unwrap_or(0);
                 audible|=peak>64;
                 if meter.elapsed()>=Duration::from_millis(65){
                     let _=app.emit_to("overlay","meter",((peak as f32)/6000.).min(1.));

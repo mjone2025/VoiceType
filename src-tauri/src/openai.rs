@@ -118,8 +118,10 @@ impl Turn {
     fn push(&mut self, pcm: &[u8]) -> bool {
         self.bytes += pcm.len();
         if pcm
-            .chunks_exact(2)
-            .all(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() <= 64)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|s| i16::from_le_bytes(*s).unsigned_abs() <= 64)
         {
             self.quiet += pcm.len();
         } else {

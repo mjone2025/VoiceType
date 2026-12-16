@@ -496,7 +496,9 @@ mod tests {
         assert_eq!(typing_text(input, false), "1. 초안 2. 검토  마감 내일");
         let events = unicode_events(input, true);
         let units: Vec<_> = events
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| unsafe {
                 let key = pair[0].Anonymous.ki;
                 assert_eq!(key.wVk, 0);
