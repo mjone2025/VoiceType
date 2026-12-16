@@ -4288,7 +4288,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voicetype"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -4306,6 +4306,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows 0.61.3",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 

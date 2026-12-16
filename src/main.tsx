@@ -39,6 +39,8 @@ type Config = {
 };
 type Loaded = {
   version: string;
+  autostart: boolean | null;
+  autostartError: string | null;
   cfg: Config;
   devices: string[];
   hasKey: boolean;
@@ -378,6 +380,7 @@ function CleanupExample({ englishDevTerms, englishMedicalTerms }: Config) {
 function Settings() {
   const [initial, load] = useState<Loaded>();
   const [cfg, change] = useState<Config>();
+  const [autostart, setAutostart] = useState<boolean | null>(null);
   const [key, setKey] = useState("");
   const [remove, forget] = useState(false);
   const [busy, working] = useState(false);
@@ -389,6 +392,7 @@ function Settings() {
       .then((data) => {
         load(data);
         change(data.cfg);
+        setAutostart(data.autostart);
         warn(data.warning);
       })
       .catch(() => warn("설정을 불러오지 못했습니다. 앱을 다시 시작하세요."));
@@ -402,16 +406,21 @@ function Settings() {
   };
   const hasKey = !remove && (initial.hasKey || !!key.trim());
   const needsShortcut = cfg.enabled && !cfg.shortcut;
+  const startupChanged = autostart !== initial.autostart;
   const dirty =
-    JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
+    startupChanged || JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!initial || !cfg || busy || installing || needsShortcut) return;
     working(true);
     warn("");
     try {
-      await invoke("save", { cfg, key: remove ? "" : key.trim() || null });
-      load({ ...initial, cfg, hasKey, warning: "" });
+      await invoke("save", {
+        cfg,
+        key: remove ? "" : key.trim() || null,
+        autostart: startupChanged ? autostart : null,
+      });
+      load({ ...initial, cfg, autostart, hasKey, warning: "" });
       setKey("");
       forget(false);
       saved(true);
@@ -649,6 +658,29 @@ function Settings() {
               </>
             )}
           </section>
+          <section className="card">
+            <label className="consent startup">
+              <input
+                id="autostart"
+                type="checkbox"
+                disabled={autostart === null}
+                checked={autostart === true}
+                aria-labelledby="autostart-title"
+                aria-describedby="autostart-hint"
+                onChange={(e) => {
+                  setAutostart(e.target.checked);
+                  saved(false);
+                  warn("");
+                }}
+              />
+              <span>
+                <strong id="autostart-title">Windows 시작 시 자동 실행</strong>
+                <p id="autostart-hint" className={initial.autostartError ? "error" : ""}>
+                  {initial.autostartError || "로그인하면 설정 창을 열지 않고 트레이에서 실행합니다."}
+                </p>
+              </span>
+            </label>
+          </section>
         </fieldset>
       </main>
       <footer>
@@ -667,6 +699,10 @@ function Settings() {
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
+            ) : startupChanged ? (
+              autostart
+                ? "저장하면 다음 로그인부터 VoiceType이 자동으로 실행됩니다."
+                : "저장하면 다음 로그인부터 자동 실행이 꺼집니다."
             ) : cfg.cleanup !== initial.cfg.cleanup ? (
               cfg.cleanup ? (
                 "저장하면 다음 받아쓰기부터 문장교정을 적용합니다."

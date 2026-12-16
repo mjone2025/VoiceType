@@ -1,6 +1,6 @@
 {
   "productName": "VoiceType",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "identifier": "app.voicetype.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

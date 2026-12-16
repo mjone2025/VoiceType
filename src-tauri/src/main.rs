@@ -4,6 +4,7 @@ mod ctrl_shift;
 mod native_shortcut;
 mod openai;
 mod platform;
+mod startup;
 mod super_key;
 mod update;
 
@@ -39,7 +40,7 @@ enum Mode {
     Toggle,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
     #[serde(default)]
@@ -249,15 +250,22 @@ fn shortcut_capture(app: AppHandle, state: tauri::State<'_, Shared>, enabled: bo
 fn settings(app: AppHandle) -> Result<Value> {
     let devices = audio::devices();
     let has_key = platform::key()?.is_some();
+    let autostart = startup::enabled(&app.package_info().name);
     let state = app.state::<Shared>();
     let s = state.lock().unwrap();
     Ok(json!({
         "cfg": s.cfg, "hasKey": has_key, "devices": devices, "warning": s.warning,
-        "version": app.package_info().version
+        "version": app.package_info().version,
+        "autostart": autostart.ok(), "autostartError": autostart.err()
     }))
 }
 #[tauri::command]
-fn save(app: AppHandle, mut cfg: Settings, key: Option<String>) -> Result<()> {
+fn save(
+    app: AppHandle,
+    mut cfg: Settings,
+    key: Option<String>,
+    autostart: Option<bool>,
+) -> Result<()> {
     cfg.mode = Mode::Toggle;
     if cfg.enabled && cfg.shortcut.is_empty() {
         return Err("받아쓰기에 사용할 단축키를 먼저 지정하세요.");
@@ -290,6 +298,10 @@ fn save(app: AppHandle, mut cfg: Settings, key: Option<String>) -> Result<()> {
     if s.active.is_some() {
         return Err("받아쓰기를 마친 뒤 저장하세요.");
     }
+    let app_name = &app.package_info().name;
+    if autostart.is_some() && cfg == s.cfg && key.is_none() && s.warning.is_empty() {
+        return startup::save_with(app_name, autostart, || Ok(()));
+    }
     let hotkeys = app.global_shortcut();
     let changed = s.cfg.shortcut != cfg.shortcut;
     let native = native_shortcut::handles(&cfg.shortcut);
@@ -315,7 +327,7 @@ fn save(app: AppHandle, mut cfg: Settings, key: Option<String>) -> Result<()> {
             .register(cfg.shortcut.as_str())
             .map_err(|_| CONFLICT)?;
     }
-    let update = (|| -> Result<()> {
+    let update = startup::save_with(app_name, autostart, || {
         fs::write(&tmp, serde_json::to_vec(&cfg).map_err(|_| SAVE)?).map_err(|_| SAVE)?;
         if let Some(value) = &key {
             if old.is_some() || !value.is_empty() {
@@ -329,7 +341,7 @@ fn save(app: AppHandle, mut cfg: Settings, key: Option<String>) -> Result<()> {
             return Err(SAVE);
         }
         Ok(())
-    })();
+    });
     if let Err(err) = update {
         if register {
             let _ = hotkeys.unregister(cfg.shortcut.as_str());
@@ -723,8 +735,10 @@ mod tests {
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_settings(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !startup::is_login(args) {
+                show_settings(app);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -788,11 +802,12 @@ fn main() {
                 .unwrap()
                 .refresh_monitor(app.handle());
             let title = format!("VoiceType v{}", app.package_info().version);
+            let login = startup::is_login(std::env::args_os());
             // The main webview may request settings while the other window is being built.
             for config in app.config().app.windows.iter().rev() {
                 let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
                 if config.label == "main" {
-                    builder = builder.title(&title);
+                    builder = builder.title(&title).visible(!login).focused(!login);
                 }
                 builder.build()?;
             }

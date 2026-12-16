@@ -279,6 +279,9 @@ select {
 .consent strong {
   font-size: 13px;
 }
+.startup {
+  border-top: 0;
+}
 .model {
   color: var(--muted);
   font-size: 13px;
