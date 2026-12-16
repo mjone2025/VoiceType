@@ -1,0 +1,56 @@
+name: Test WinGet installation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['packaging/winget/**', '.github/workflows/winget.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    if: github.repository == 'mjone2025/VoiceType' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the installer against the published release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v$v" | ConvertFrom-Json
+          $file = "VoiceType_$($v)_x64-setup.exe"
+          $asset = $release.assets | Where-Object name -eq $file
+          if (!$release.immutable -or $asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Check release and digest' }
+          $manifest = Get-Content packaging/winget/mjone2025.VoiceType.installer.yaml
+          if ($manifest -cnotcontains "  InstallerUrl: $($asset.browser_download_url)" -or
+              $manifest -notcontains "  InstallerSha256: $($asset.digest.Substring(7))") {
+            throw 'Manifest does not match the official installer'
+          }
+      - name: Install from the local manifest on a disposable Windows runner
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!(Get-Command winget -ErrorAction SilentlyContinue) -or [version]((winget --version).TrimStart('v')) -lt [version]'1.28') {
+            Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery -Force
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+          winget validate --manifest ./packaging/winget --disable-interactivity
+          winget settings --enable LocalManifestFiles
+          winget install --manifest ./packaging/winget --silent --disable-interactivity
+          $app = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceType'
+          $v = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $exe = Join-Path $app.InstallLocation.Trim('"') 'voicetype.exe'
+          if ($app.DisplayVersion -ne $v -or $app.DisplayName -ne 'VoiceType' -or
+              $app.Publisher -ne 'mjone2025' -or !(Test-Path -LiteralPath $exe -PathType Leaf)) {
+            throw 'Check the installed package'
+          }
+          "WinGet installed $($app.DisplayName) $($app.DisplayVersion) by $($app.Publisher)" >> $env:GITHUB_STEP_SUMMARY

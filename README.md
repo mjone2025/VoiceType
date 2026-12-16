@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.11/VoiceType_0.2.11_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.11">v0.2.11</a> · <a href="docs/install.md#ai에게-설치를-맡길-때">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.12/VoiceType_0.2.12_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.12">v0.2.12</a> · <a href="docs/install.md#ai에게-설치를-맡길-때">AI에게 설치 맡기기</a>
 </p>
 
 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [다운로드한 파일 확인하기](docs/install.md#다운로드만-검증할-때)
