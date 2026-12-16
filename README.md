@@ -47,8 +47,15 @@
 
 ## 비용과 개인정보
 
-앱은 무료입니다. A4 한 장(300단어)을 3분간 말하면 문장교정을 포함해 OpenAI API 사용료가 [약 70원](docs/guide.md#api-요금) 듭니다.
+VoiceType은 무료이며, OpenAI API 사용료는 별도입니다. 문장교정을 끄면 실시간 전사 요금만 듭니다.
 
-음성은 OpenAI로 전송됩니다. 앱은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#데이터-처리). 환자 정보나 비밀번호는 말하지 마세요.
+| 기능 | OpenAI API와 모델 | [표준 요금](https://developers.openai.com/api/docs/pricing) |
+| --- | --- | --- |
+| 실시간 전사 | Realtime API · `gpt-live-transcribe` | 1분당 약 $0.017 (약 23원) |
+| AI 문장교정 (선택) | Responses API · `gpt-6-luna` | 100만 토큰당 입력 $0.10 · 출력 $0.50 |
+
+예를 들어 **A4 한 장(300단어)을 3분간 말하면** 문장교정까지 [약 70원](docs/guide.md#api-요금)이 듭니다. 1달러를 1,340원으로 계산했습니다.
+
+음성은 OpenAI로 전송되며, 문장교정을 켜면 전사문도 전송됩니다. VoiceType은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#데이터-처리). **개인정보나 비밀번호는 말하지 마세요.**
 
 [API 키 발급과 크레딧 신청](docs/openai.md) · [사용 가이드](docs/guide.md) · [직접 빌드하기](docs/build.md) · [MIT 라이선스](LICENSE)
