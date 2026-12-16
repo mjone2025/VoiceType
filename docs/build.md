@@ -31,4 +31,5 @@ Windows 설치 파일은 `src-tauri/target/release/bundle/nsis/`에 생성됩니
 2. [Windows release](https://github.com/mjone2025/VoiceType/actions/workflows/release.yml)에서 `main`을 선택해 실행합니다. 버전에 맞는 `vX.Y.Z` 태그를 푸시해도 실행됩니다.
 3. 빌드와 자동 설치 테스트가 통과하면 GitHub Actions가 설치 파일의 출처를 증명하고 릴리스 초안을 만듭니다. 커밋과 첨부 파일, SHA-256을 확인한 뒤 게시합니다. 게시한 버전의 파일은 교체할 수 없으므로 수정할 때는 새 버전을 만드세요.
 4. [설치 안내](install.md#다운로드만-검증할-때)에 따라 게시한 파일을 검증합니다. README와 설치 안내, `scripts/install.ps1`의 버전과 해시를 갱신하고 `-VerifyOnly`로 확인합니다.
-5. [WinGet 등록 파일](../packaging/winget/mjone2025.VoiceType.installer.yaml)을 포함한 YAML 네 개의 버전, 링크, 해시를 갱신합니다. [WinGet 설치 테스트](https://github.com/mjone2025/VoiceType/actions/workflows/winget.yml)가 통과하면 네 파일을 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)의 `manifests/m/mjone2025/VoiceType/<버전>/`에 제출합니다.
+5. [WinGet 등록 파일](../packaging/winget/mjone2025.VoiceType.installer.yaml)을 포함한 YAML 네 개의 버전, 링크, 해시를 갱신합니다. [자동 검사](https://github.com/mjone2025/VoiceType/actions/workflows/winget.yml)는 WinGet으로 파일을 받아 해시를 확인하고, 같은 해시를 지정한 `install.ps1`로 설치를 테스트합니다.
+6. `winget install --manifest .\packaging\winget`은 사용자 확인 창이 뜰 수 있으므로 별도의 Windows 테스트 환경에서 확인합니다. [첫 등록 PR](https://github.com/microsoft/winget-pkgs/pull/508034)을 참고해 YAML 네 개를 `microsoft/winget-pkgs`의 `manifests/m/mjone2025/VoiceType/<버전>/`에 제출하고 실제로 완료한 검사만 표시합니다.
