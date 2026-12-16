@@ -25,6 +25,12 @@ const SEEK_PAUSE: usize = 180 * PCM_PER_SECOND;
 const ROLL_OVER: usize = 240 * PCM_PER_SECOND;
 const QUIET_GAP: usize = PCM_PER_SECOND / 2;
 
+// The final transcript of a longer turn takes longer to arrive after commit:
+// 12 s for a short one, up to 36 s for a full four-minute turn.
+fn final_wait_for(bytes: usize) -> Duration {
+    Duration::from_secs(12 + (bytes / PCM_PER_SECOND / 10) as u64)
+}
+
 fn session(language: &str) -> Value {
     let mut model = json!({"model":"gpt-live-transcribe","delay":"low"});
     if !language.is_empty() {
@@ -175,7 +181,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
                 }
                 send(&mut ws, json!({"type":"input_audio_buffer.commit"})).await?;
                 committed = true;
-                final_wait.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(12));
+                final_wait.as_mut().reset(tokio::time::Instant::now()+final_wait_for(turn.bytes));
             },
             message=ws.next()=>{
                 let event:Value=match message {
@@ -304,7 +310,8 @@ fn cleanup_parts(mut raw: &str) -> impl Iterator<Item = &str> {
 pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(8))
+        // One part holds up to 2,000 characters. A slow network gets the raw text instead.
+        .timeout(Duration::from_secs(20))
         .build()
         .ok()?;
     let mut result = String::new();
@@ -352,6 +359,14 @@ mod tests {
             .iter()
             .all(|s| !s.is_empty() && s.chars().count() <= 2_000));
         assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn longer_turns_wait_longer_for_the_final_transcript() {
+        assert_eq!(final_wait_for(0), Duration::from_secs(12));
+        assert_eq!(final_wait_for(MIN_AUDIO), Duration::from_secs(12));
+        assert_eq!(final_wait_for(60 * PCM_PER_SECOND), Duration::from_secs(18));
+        assert_eq!(final_wait_for(ROLL_OVER), Duration::from_secs(36));
     }
 
     #[test]

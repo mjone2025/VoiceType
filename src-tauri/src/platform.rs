@@ -108,6 +108,10 @@ pub struct Target {
 const BLOCKED: &str =
     "입력할 곳을 클릭하세요. 암호란이나 입력이 가능한지 확인할 수 없는 곳에서는 사용할 수 없습니다.";
 pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
+pub const HELD: &str = "Ctrl, Shift, Alt 또는 Windows 키를 누르고 있어 입력하지 못했습니다.";
+const INTERRUPTED: &str = "입력 도중 입력 위치가 바뀌어 나머지를 입력하지 않았습니다.";
+// Some applications drop characters from one very large burst of key events.
+const BURST: usize = 256;
 
 fn needs_native_caret(kind: UIA_CONTROLTYPE_ID) -> Result<bool> {
     if [
@@ -233,8 +237,12 @@ impl Target {
     }
     fn check_insert(&self) -> Result<()> {
         self.check()?;
-        if modifiers_down() || foreground() != self.hwnd {
+        if foreground() != self.hwnd {
             return Err(CHANGED);
+        }
+        // A held modifier would turn the typed characters into shortcuts.
+        if modifiers_down() {
+            return Err(HELD);
         }
         Ok(())
     }
@@ -258,17 +266,27 @@ impl Target {
                 }
             }
         }
-        let events = unicode_events(text, native_lines);
-        self.check_insert()?;
-        let sent = unsafe {
-            SendInput(
-                events.len() as u32,
-                events.as_ptr(),
-                size_of::<INPUT>() as i32,
-            )
-        };
-        if sent != events.len() as u32 {
-            return Err("이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.");
+        let typed = typing_text(text, native_lines);
+        for (index, part) in bursts(&typed, BURST).enumerate() {
+            if index == 0 {
+                self.check_insert()?;
+            } else {
+                // Let the application drain its queue, then confirm the same
+                // field still has focus. A partly typed text is never retried.
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                self.check_insert().map_err(|_| INTERRUPTED)?;
+            }
+            let events = unicode_events(part, native_lines);
+            let sent = unsafe {
+                SendInput(
+                    events.len() as u32,
+                    events.as_ptr(),
+                    size_of::<INPUT>() as i32,
+                )
+            };
+            if sent != events.len() as u32 {
+                return Err("이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.");
+            }
         }
         Ok(())
     }
@@ -322,6 +340,18 @@ fn typing_text(text: &str, keep_lines: bool) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace(|c: char| c.is_control() && !(keep_lines && c == '\n'), " ")
+}
+// Split on characters, so a surrogate pair is never divided between two bursts.
+fn bursts(mut text: &str, size: usize) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let end = text.char_indices().nth(size).map_or(text.len(), |(i, _)| i);
+        let (part, rest) = text.split_at(end);
+        text = rest;
+        Some(part)
+    })
 }
 // Native multiline edits accept LF as text. Never send Enter, Tab or clipboard shortcuts.
 fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
@@ -429,6 +459,18 @@ mod tests {
                 KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
             );
         }
+    }
+    #[test]
+    fn long_text_is_typed_in_bursts_without_splitting_characters() {
+        assert_eq!(bursts("", BURST).count(), 0);
+        assert_eq!(bursts("짧은 글", BURST).collect::<Vec<_>>(), ["짧은 글"]);
+        let text = "가🌙\n".repeat(1000);
+        let parts: Vec<_> = bursts(&text, BURST).collect();
+        assert_eq!(parts.len(), 12);
+        assert!(parts.iter().all(|p| p.chars().count() <= BURST));
+        assert_eq!(parts.concat(), text);
+        let events: usize = parts.iter().map(|p| unicode_events(p, true).len()).sum();
+        assert_eq!(events, unicode_events(&text, true).len());
     }
     #[test]
     fn only_empty_or_one_placeholder_line_is_replaceable() {

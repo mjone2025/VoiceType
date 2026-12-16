@@ -4,12 +4,13 @@ mod ctrl_shift;
 mod native_shortcut;
 mod openai;
 mod platform;
+mod settings;
 mod startup;
 mod super_key;
 mod update;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use settings::{valid_shortcut, Mode, Settings};
 use std::{
     fs,
     path::PathBuf,
@@ -24,133 +25,13 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 use tokio::{
     sync::{mpsc, watch},
     time::{sleep, Instant},
 };
 
 type Result<T> = std::result::Result<T, &'static str>;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    // Older settings promised that releasing the shortcut stops the microphone.
-    #[default]
-    Hold,
-    Toggle,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Settings {
-    #[serde(default)]
-    shortcut: String,
-    #[serde(default)]
-    mode: Mode,
-    language: String,
-    mic: String,
-    cleanup: bool,
-    #[serde(default = "default_english_dev_terms")]
-    english_dev_terms: bool,
-    #[serde(default)]
-    english_medical_terms: bool,
-    prompt: String,
-    enabled: bool,
-}
-
-fn default_english_dev_terms() -> bool {
-    true
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            shortcut: String::new(),
-            mode: Mode::Toggle,
-            language: "ko".into(),
-            mic: String::new(),
-            cleanup: true,
-            english_dev_terms: default_english_dev_terms(),
-            english_medical_terms: false,
-            prompt: String::new(),
-            enabled: false,
-        }
-    }
-}
-impl Settings {
-    fn valid(&self) -> bool {
-        ((!self.enabled && self.shortcut.is_empty()) || valid_shortcut(&self.shortcut))
-            && matches!(self.language.as_str(), "" | "ko" | "en" | "ja" | "zh")
-            && self.prompt.len() <= 4000
-            && self.mic.len() <= 1024
-    }
-}
-
-// A global binding must not consume ordinary typing (including Shift + letter).
-// Use one spelling and modifier order so an existing registration compares equal.
-fn valid_shortcut(value: &str) -> bool {
-    if super_key::is_super(value) || native_shortcut::handles(value) {
-        return true;
-    }
-    let (mods, key) = value.rsplit_once('+').unwrap_or(("", value));
-    if !matches!(
-        mods,
-        "" | "Ctrl" | "Alt" | "Shift" | "Ctrl+Alt" | "Ctrl+Shift" | "Alt+Shift" | "Ctrl+Alt+Shift"
-    ) || value.starts_with('+')
-        || value.parse::<Shortcut>().is_err()
-    {
-        return false;
-    }
-    let function = key
-        .strip_prefix('F')
-        .and_then(|n| n.parse::<u8>().ok())
-        .is_some_and(|n| (1..=24).contains(&n));
-    if function {
-        return key != "F12" && value != "Alt+F4";
-    }
-    if matches!(mods, "" | "Shift") || value == "Ctrl+Alt+Delete" {
-        return false;
-    }
-    (key.len() == 1
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
-        || matches!(
-            key,
-            "Space"
-                | "Backspace"
-                | "Enter"
-                | "Delete"
-                | "Insert"
-                | "Home"
-                | "End"
-                | "PageUp"
-                | "PageDown"
-                | "ArrowUp"
-                | "ArrowDown"
-                | "ArrowLeft"
-                | "ArrowRight"
-                | "Comma"
-                | "Period"
-                | "Slash"
-                | "Backslash"
-                | "BracketLeft"
-                | "BracketRight"
-                | "Backquote"
-                | "Semicolon"
-                | "Quote"
-                | "Minus"
-                | "Equal"
-                | "NumpadAdd"
-                | "NumpadSubtract"
-                | "NumpadMultiply"
-                | "NumpadDivide"
-                | "NumpadDecimal"
-        )
-        || key
-            .strip_prefix("Numpad")
-            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
-}
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     Recording,
@@ -412,6 +293,13 @@ fn status(app: &AppHandle, phase: &str, text: &str) {
 const CANCEL: &str = "취소했습니다.";
 const KEPT: &str =
     "입력 위치가 바뀌었습니다. 30초 안에 입력할 곳을 클릭하고 단축키를 누르면 방금 내용을 입력합니다.";
+const KEPT_HELD: &str =
+    "키를 누르고 있어 입력하지 못했습니다. 30초 안에 단축키를 다시 누르면 방금 내용을 입력합니다.";
+const BROKEN: &str =
+    "설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 설정을 확인한 뒤 저장하세요.";
+// A Bluetooth headset can need several seconds to switch to its microphone profile.
+const MIC_START: Duration = Duration::from_secs(8);
+const MIC_GAP: Duration = Duration::from_secs(2);
 const MIC: &str = "마이크 입력이 끊겼습니다.";
 async fn record(
     app: &AppHandle,
@@ -421,6 +309,7 @@ async fn record(
 ) -> Result<()> {
     let mut mic = audio::start(&cfg.mic)?;
     let mut audible = false;
+    let mut started = false;
     let mut meter = Instant::now();
     loop {
         if mic.failed.load(Ordering::Acquire) {
@@ -431,6 +320,7 @@ async fn record(
             _=action.wait_for(|a|*a!=Action::Recording)=>break,
             frame=mic.frames.recv()=>{
                 let pcm=frame.ok_or(MIC)?;
+                started=true;
                 let peak=pcm.chunks_exact(2).map(|b|i16::from_le_bytes([b[0],b[1]]).unsigned_abs()).max().unwrap_or(0);
                 audible|=peak>64;
                 if meter.elapsed()>=Duration::from_millis(65){
@@ -439,7 +329,7 @@ async fn record(
                 }
                 tx.try_send(pcm).map_err(|_|"네트워크가 느려 전사를 중단했습니다.")?;
             },
-            _=sleep(Duration::from_secs(2))=>return Err(MIC),
+            _=sleep(if started { MIC_GAP } else { MIC_START })=>return Err(MIC),
         }
     }
     if !audible {
@@ -493,9 +383,12 @@ async fn dictate(
         if *action.borrow_and_update() != Action::Finish || platform::escape_down() {
             return Err(CANCEL);
         }
-        if !lost.get() {
+        let note = if lost.get() {
+            KEPT
+        } else {
             match target.insert(&text, corrected) {
-                Err(platform::CHANGED) => {}
+                Err(platform::CHANGED) => KEPT,
+                Err(platform::HELD) => KEPT_HELD,
                 result => {
                     return result.map(|_| {
                         if cfg.cleanup && !corrected {
@@ -506,14 +399,14 @@ async fn dictate(
                     })
                 }
             }
-        }
+        };
         // Never type into a different field. Keep the words for the next press.
         app.state::<Shared>().lock().unwrap().kept = Some(Kept {
             text,
             corrected,
             at: std::time::Instant::now(),
         });
-        Err(KEPT)
+        Err(note)
     };
     let watch = async {
         if guard_target(&target).await == CANCEL {
@@ -662,186 +555,6 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn term_defaults_also_apply_to_settings_without_choices() {
-        let fresh = Settings::default();
-        assert!(fresh.english_dev_terms && !fresh.english_medical_terms);
-        let old = json!({
-            "shortcut":"F8", "mode":"toggle", "language":"ko", "mic":"demo",
-            "cleanup":false, "prompt":"말투 유지", "enabled":true
-        });
-        let mut state = State::default();
-        state.restore(serde_json::from_value(old.clone()).unwrap());
-        let mut expected = old;
-        expected["englishDevTerms"] = json!(true);
-        expected["englishMedicalTerms"] = json!(false);
-        assert_eq!(serde_json::to_value(state.cfg).unwrap(), expected);
-    }
-
-    #[test]
-    fn disabling_cleanup_does_not_reset_term_choices() {
-        let cfg = Settings {
-            cleanup: false,
-            english_dev_terms: false,
-            english_medical_terms: true,
-            ..Settings::default()
-        };
-        let saved = serde_json::to_vec(&cfg).unwrap();
-        let restored: Settings = serde_json::from_slice(&saved).unwrap();
-        assert!(!restored.cleanup && !restored.english_dev_terms && restored.english_medical_terms);
-    }
-
-    #[test]
-    fn recording_requires_a_distinct_second_press() {
-        let (mut session, mut rx) = Session::start();
-        session.signal(false, true);
-        session.signal(true, false);
-        assert_eq!(*rx.borrow(), Action::Recording);
-        session.signal(false, false);
-        session.signal(false, false);
-        assert_eq!(*rx.borrow(), Action::Recording);
-        session.signal(false, true);
-        assert_eq!(*rx.borrow_and_update(), Action::Finish);
-        session.signal(false, false);
-        session.signal(false, true);
-        assert!(!rx.has_changed().unwrap());
-    }
-    #[test]
-    fn cancellation_wins_before_and_after_finish() {
-        for early in [true, false] {
-            let (mut session, rx) = Session::start();
-            if early {
-                session.signal(true, true);
-            }
-            session.signal(false, false);
-            session.signal(false, true);
-            if !early {
-                assert_eq!(*rx.borrow(), Action::Finish);
-                session.signal(true, true);
-            }
-            session.signal(true, false);
-            session.signal(false, false);
-            session.signal(false, true);
-            assert_eq!(*rx.borrow(), Action::Cancel);
-        }
-    }
-    #[test]
-    fn focus_loss_finishes_once_and_never_overrides_cancel() {
-        let (mut session, mut rx) = Session::start();
-        session.finish();
-        assert_eq!(*rx.borrow_and_update(), Action::Finish);
-        session.finish();
-        assert!(!rx.has_changed().unwrap());
-        session.signal(true, true);
-        session.finish();
-        assert_eq!(*rx.borrow(), Action::Cancel);
-    }
-    #[test]
-    fn legacy_hold_needs_consent_but_toggle_settings_are_unchanged() {
-        let mut data = serde_json::to_value(Settings::default()).unwrap();
-        assert_eq!(data["mode"], "toggle");
-        data["shortcut"] = json!("ContextMenu");
-        data["enabled"] = json!(true);
-        data["cleanup"] = json!(false);
-        for previous in [Some("toggle"), Some("hold"), None] {
-            if let Some(mode) = previous {
-                data["mode"] = json!(mode);
-            } else {
-                data.as_object_mut().unwrap().remove("mode");
-            }
-            let mut s = State::default();
-            s.restore(serde_json::from_value(data.clone()).unwrap());
-            assert_eq!(s.cfg.mode, Mode::Toggle);
-            assert_eq!(s.cfg.shortcut, "ContextMenu");
-            assert!(!s.cfg.cleanup);
-            assert_eq!(s.cfg.enabled, previous == Some("toggle"));
-            assert_eq!(s.warning.is_empty(), s.cfg.enabled);
-        }
-    }
-    #[test]
-    fn a_shortcut_is_required_only_when_enabling_dictation() {
-        let mut cfg = Settings::default();
-        assert!(cfg.shortcut.is_empty());
-        assert!(cfg.valid() && !cfg.enabled);
-        let mut data = serde_json::to_value(&cfg).unwrap();
-        data.as_object_mut().unwrap().remove("shortcut");
-        let restored: Settings = serde_json::from_value(data).unwrap();
-        assert!(restored.valid() && restored.shortcut.is_empty());
-        cfg.enabled = true;
-        assert!(!cfg.valid());
-        cfg.enabled = false;
-        cfg.shortcut = "Ctrl".into();
-        assert!(!cfg.valid());
-    }
-    #[test]
-    fn old_presets_and_custom_bindings_load() {
-        let cfg = Settings {
-            enabled: true,
-            ..Settings::default()
-        };
-        for value in [
-            "Ctrl+Shift",
-            "Ctrl+Shift+Space",
-            "Ctrl+Space",
-            "Alt+Space",
-            "Ctrl+Shift+D",
-            "F8",
-            "F9",
-            "F24",
-            "SuperLeft",
-            "SuperRight",
-            "ContextMenu",
-            "Alt+F7",
-            "Ctrl+Alt+K",
-            "Ctrl+Shift+3",
-            "Alt+Shift+Period",
-            "Shift+F6",
-            "Ctrl+Alt+Shift+Space",
-            "Ctrl+Numpad2",
-            "Ctrl+ArrowLeft",
-        ] {
-            let mut data = serde_json::to_value(&cfg).unwrap();
-            data["shortcut"] = json!(value);
-            let restored: Settings = serde_json::from_value(data).unwrap();
-            assert!(restored.valid(), "{value}");
-        }
-    }
-    #[test]
-    fn rejects_unsafe_and_malformed_bindings() {
-        for value in [
-            "",
-            "A",
-            "Space",
-            "Shift+K",
-            "Ctrl",
-            "Shift+Ctrl",
-            "Ctrl+Esc",
-            "Escape",
-            "Esc",
-            "Alt+F4",
-            "Ctrl+Alt+Delete",
-            "F25",
-            "F12",
-            "Ctrl+F12",
-            "Super",
-            "SuperBoth",
-            "Ctrl+ContextMenu",
-            "Ctrl++J",
-            "Ctrl+Ctrl+D",
-            "Win+X",
-            "Ctrl+K+L",
-            "Ctrl+F0",
-            "+F7",
-            "Ctrl+NumpadEqual",
-        ] {
-            assert!(!valid_shortcut(value), "{value}");
-        }
-    }
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -871,11 +584,11 @@ fn main() {
         .setup(|app| {
             let mut s = State::default();
             if let Ok(path) = path(app.handle()) {
+                // A missing file is a first run. A damaged one is reported, not hidden.
                 if let Ok(bytes) = fs::read(path) {
-                    if let Ok(cfg) = serde_json::from_slice::<Settings>(&bytes) {
-                        if cfg.valid() {
-                            s.restore(cfg);
-                        }
+                    match serde_json::from_slice::<Settings>(&bytes) {
+                        Ok(cfg) if cfg.valid() => s.restore(cfg),
+                        _ => s.warning = BROKEN.into(),
                     }
                 }
             }
@@ -956,4 +669,92 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("VoiceType failed to start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn term_defaults_also_apply_to_settings_without_choices() {
+        let fresh = Settings::default();
+        assert!(fresh.english_dev_terms && !fresh.english_medical_terms);
+        let old = json!({
+            "shortcut":"F8", "mode":"toggle", "language":"ko", "mic":"demo",
+            "cleanup":false, "prompt":"말투 유지", "enabled":true
+        });
+        let mut state = State::default();
+        state.restore(serde_json::from_value(old.clone()).unwrap());
+        let mut expected = old;
+        expected["englishDevTerms"] = json!(true);
+        expected["englishMedicalTerms"] = json!(false);
+        assert_eq!(serde_json::to_value(state.cfg).unwrap(), expected);
+    }
+
+    #[test]
+    fn recording_requires_a_distinct_second_press() {
+        let (mut session, mut rx) = Session::start();
+        session.signal(false, true);
+        session.signal(true, false);
+        assert_eq!(*rx.borrow(), Action::Recording);
+        session.signal(false, false);
+        session.signal(false, false);
+        assert_eq!(*rx.borrow(), Action::Recording);
+        session.signal(false, true);
+        assert_eq!(*rx.borrow_and_update(), Action::Finish);
+        session.signal(false, false);
+        session.signal(false, true);
+        assert!(!rx.has_changed().unwrap());
+    }
+    #[test]
+    fn cancellation_wins_before_and_after_finish() {
+        for early in [true, false] {
+            let (mut session, rx) = Session::start();
+            if early {
+                session.signal(true, true);
+            }
+            session.signal(false, false);
+            session.signal(false, true);
+            if !early {
+                assert_eq!(*rx.borrow(), Action::Finish);
+                session.signal(true, true);
+            }
+            session.signal(true, false);
+            session.signal(false, false);
+            session.signal(false, true);
+            assert_eq!(*rx.borrow(), Action::Cancel);
+        }
+    }
+    #[test]
+    fn focus_loss_finishes_once_and_never_overrides_cancel() {
+        let (mut session, mut rx) = Session::start();
+        session.finish();
+        assert_eq!(*rx.borrow_and_update(), Action::Finish);
+        session.finish();
+        assert!(!rx.has_changed().unwrap());
+        session.signal(true, true);
+        session.finish();
+        assert_eq!(*rx.borrow(), Action::Cancel);
+    }
+    #[test]
+    fn legacy_hold_needs_consent_but_toggle_settings_are_unchanged() {
+        let mut data = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(data["mode"], "toggle");
+        data["shortcut"] = json!("ContextMenu");
+        data["enabled"] = json!(true);
+        data["cleanup"] = json!(false);
+        for previous in [Some("toggle"), Some("hold"), None] {
+            if let Some(mode) = previous {
+                data["mode"] = json!(mode);
+            } else {
+                data.as_object_mut().unwrap().remove("mode");
+            }
+            let mut s = State::default();
+            s.restore(serde_json::from_value(data.clone()).unwrap());
+            assert_eq!(s.cfg.mode, Mode::Toggle);
+            assert_eq!(s.cfg.shortcut, "ContextMenu");
+            assert!(!s.cfg.cleanup);
+            assert_eq!(s.cfg.enabled, previous == Some("toggle"));
+            assert_eq!(s.warning.is_empty(), s.cfg.enabled);
+        }
+    }
 }
