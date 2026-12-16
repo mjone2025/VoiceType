@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.16/VoiceType_0.2.16_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.16">v0.2.16</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.17/VoiceType_0.2.17_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.17">v0.2.17</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
 
 <a name="처음-설정"></a>
@@ -34,7 +34,7 @@
 
 - Windows 게시자 서명이 없어 설치할 때 경고가 뜰 수 있습니다. 앱에서 업데이트할 때는 설치 파일의 서명과 버전을 확인합니다.
 - 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [설치 파일 위변조 확인 방법](docs/install.md#다운로드만-검증할-때)
-- [실제 설정 화면 보기 · Ctrl + Shift를 지정한 예시](docs/images/settings.png)
+- [설정 화면 보기 · Ctrl + Shift와 API 크레딧 사용량 예시](docs/images/settings.png)
 
 </details>
 
