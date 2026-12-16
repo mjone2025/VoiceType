@@ -181,16 +181,30 @@ impl Session {
         }
         self.down = pressed;
         if pressed {
-            self.action.send_if_modified(|value| {
-                if *value != Action::Recording {
-                    return false;
-                }
-                *value = Action::Finish;
-                true
-            });
+            self.finish();
         }
     }
+
+    // Stop the microphone and complete the transcript. Never overrides a cancellation.
+    fn finish(&self) {
+        self.action.send_if_modified(|value| {
+            if *value != Action::Recording {
+                return false;
+            }
+            *value = Action::Finish;
+            true
+        });
+    }
 }
+
+// A finished transcript whose editor lost focus. It stays in memory only, and
+// only until KEEP elapses, so the next shortcut press can type it elsewhere.
+struct Kept {
+    text: String,
+    corrected: bool,
+    at: std::time::Instant,
+}
+const KEEP: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct State {
@@ -200,6 +214,7 @@ struct State {
     super_monitor: Option<std::sync::mpsc::Sender<()>>,
     native: Option<native_shortcut::Binding>,
     active: Option<Session>,
+    kept: Option<Kept>,
     warning: String,
 }
 impl State {
@@ -361,6 +376,7 @@ fn save(
         s.native = binding;
     }
     s.cfg = cfg;
+    s.kept = None;
     s.capturing = false;
     s.refresh_monitor(&app);
     s.warning.clear();
@@ -394,6 +410,8 @@ fn status(app: &AppHandle, phase: &str, text: &str) {
     let _ = app.emit_to("overlay", "status", json!({"phase":phase,"text":text}));
 }
 const CANCEL: &str = "취소했습니다.";
+const KEPT: &str =
+    "입력 위치가 바뀌었습니다. 30초 안에 입력할 곳을 클릭하고 단축키를 누르면 방금 내용을 입력합니다.";
 const MIC: &str = "마이크 입력이 끊겼습니다.";
 async fn record(
     app: &AppHandle,
@@ -448,6 +466,7 @@ async fn dictate(
     let (tx, rx) = mpsc::channel(1000);
     let capture = action.clone();
     let mut cancelled = action.clone();
+    let lost = std::cell::Cell::new(false);
     let work = async {
         let (_, mut text) = tokio::try_join!(
             record(app, &cfg, capture, tx),
@@ -474,19 +493,93 @@ async fn dictate(
         if *action.borrow_and_update() != Action::Finish || platform::escape_down() {
             return Err(CANCEL);
         }
-        target.insert(&text, corrected)?;
-        Ok(if cfg.cleanup && !corrected {
-            "문장교정 실패 · 원문을 입력했습니다."
-        } else {
-            ""
-        })
+        if !lost.get() {
+            match target.insert(&text, corrected) {
+                Err(platform::CHANGED) => {}
+                result => {
+                    return result.map(|_| {
+                        if cfg.cleanup && !corrected {
+                            "문장교정 실패 · 원문을 입력했습니다."
+                        } else {
+                            ""
+                        }
+                    })
+                }
+            }
+        }
+        // Never type into a different field. Keep the words for the next press.
+        app.state::<Shared>().lock().unwrap().kept = Some(Kept {
+            text,
+            corrected,
+            at: std::time::Instant::now(),
+        });
+        Err(KEPT)
+    };
+    let watch = async {
+        if guard_target(&target).await == CANCEL {
+            return;
+        }
+        // The editor lost focus. Stop the microphone at once, but let the
+        // transcript finish so a long dictation is not thrown away.
+        lost.set(true);
+        if let Some(session) = &app.state::<Shared>().lock().unwrap().active {
+            session.finish();
+        }
+        while !platform::escape_down() {
+            sleep(Duration::from_millis(30)).await;
+        }
     };
     tokio::select! {
         biased;
         _ = cancelled.wait_for(|a| *a == Action::Cancel) => Err(CANCEL),
-        err = guard_target(&target) => Err(err),
+        _ = watch => Err(CANCEL),
         result=work=>result
     }
+}
+
+// Type a kept transcript into the field that is focused now. The same
+// password, read-only and focus checks apply as for a new dictation.
+fn retype(kept: &Kept, hwnd: usize) -> Result<()> {
+    let _com = platform::Com::init()?;
+    for _ in 0..40 {
+        if !platform::modifiers_down() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    platform::Target::new(hwnd)?.insert(&kept.text, kept.corrected)
+}
+
+// Show the outcome, then hide the overlay unless a newer session took it over.
+// A note stays visible for as long as a kept transcript can still be typed.
+fn conclude(app: &AppHandle, id: u64, note: &str) {
+    status(app, "note", note);
+    let state = app.state::<Shared>();
+    state.lock().unwrap().active = None;
+    if !note.is_empty() {
+        let shown = std::time::Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let mut s = state.lock().unwrap();
+            if SESSION.load(Ordering::SeqCst) != id {
+                break;
+            }
+            if s.kept.as_ref().is_some_and(|k| k.at.elapsed() >= KEEP) {
+                s.kept = None;
+            }
+            if s.kept.is_none() && shown.elapsed() >= Duration::from_secs(4) {
+                break;
+            }
+        }
+    }
+    let ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if SESSION.load(Ordering::SeqCst) == id {
+            if let Some(w) = ui.get_webview_window("overlay") {
+                platform::overlay_visible(&w, false);
+            }
+        }
+    });
 }
 
 async fn guard_target(target: &platform::Target) -> &'static str {
@@ -520,6 +613,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         let _ = app.emit_to("main", "captured-current", &s.cfg.shortcut);
         return;
     }
+    let kept = s.kept.take().filter(|k| k.at.elapsed() < KEEP);
     let cfg = s.cfg.clone();
     let (session, rx) = Session::start();
     s.active = Some(session);
@@ -527,6 +621,22 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     let hwnd = platform::foreground();
     let app = app.clone();
+    if let Some(kept) = kept {
+        overlay(&app);
+        status(&app, "working", "방금 받아쓴 내용 입력 중");
+        std::thread::spawn(move || {
+            let note = match retype(&kept, hwnd) {
+                Ok(()) => "",
+                Err(err) => {
+                    // Still within its original 30 seconds. Try another field.
+                    app.state::<Shared>().lock().unwrap().kept = Some(kept);
+                    err
+                }
+            };
+            conclude(&app, id, note);
+        });
+        return;
+    }
     let escape = app.global_shortcut().register("Escape").is_ok();
     overlay(&app);
     status(&app, "live", "");
@@ -548,19 +658,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
             Ok("") | Err(CANCEL) => "",
             Ok(s) | Err(s) => s,
         };
-        status(&app, "note", note);
-        app.state::<Shared>().lock().unwrap().active = None;
-        if !note.is_empty() {
-            std::thread::sleep(Duration::from_secs(4))
-        }
-        let ui = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if SESSION.load(Ordering::SeqCst) == id {
-                if let Some(w) = ui.get_webview_window("overlay") {
-                    platform::overlay_visible(&w, false);
-                }
-            }
-        });
+        conclude(&app, id, note);
     });
 }
 
@@ -629,6 +727,17 @@ mod tests {
             session.signal(false, true);
             assert_eq!(*rx.borrow(), Action::Cancel);
         }
+    }
+    #[test]
+    fn focus_loss_finishes_once_and_never_overrides_cancel() {
+        let (mut session, mut rx) = Session::start();
+        session.finish();
+        assert_eq!(*rx.borrow_and_update(), Action::Finish);
+        session.finish();
+        assert!(!rx.has_changed().unwrap());
+        session.signal(true, true);
+        session.finish();
+        assert_eq!(*rx.borrow(), Action::Cancel);
     }
     #[test]
     fn legacy_hold_needs_consent_but_toggle_settings_are_unchanged() {
