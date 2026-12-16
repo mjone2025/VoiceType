@@ -20,10 +20,12 @@ v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.
 
 ## 빠른 시작
 
-마이크와 인터넷 연결, 본인의 [OpenAI API 키](docs/openai.md#1-api-키-발급)가 필요합니다.
+마이크와 인터넷 연결, 본인의 OpenAI API 키가 필요합니다.
+
+[API 키 발급하기](https://platform.openai.com/api-keys) · [발급 방법과 크레딧 신청 안내](docs/openai.md)
 
 1. VoiceType을 설치하고 실행합니다.
-2. [OpenAI API Keys](https://platform.openai.com/api-keys)에서 키를 발급받아 앱의 **OpenAI API 키** 칸에 붙여넣습니다.
+2. 발급받은 키를 앱의 **OpenAI API 키** 칸에 붙여넣습니다.
 3. **받아쓰기 사용**을 켜고 **직접 설정**에서 단축키를 지정한 뒤 **설정 저장**을 누릅니다.
 
 <details>
