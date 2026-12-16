@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: mjone2025.VoiceType
-PackageVersion: 0.2.12
+PackageVersion: 0.2.13
 PackageLocale: en-US
 Publisher: mjone2025
 PublisherUrl: https://github.com/mjone2025
@@ -19,6 +19,6 @@ Tags:
 - dictation
 - speech-to-text
 - voice-typing
-ReleaseNotesUrl: https://github.com/mjone2025/VoiceType/releases/tag/v0.2.12
+ReleaseNotesUrl: https://github.com/mjone2025/VoiceType/releases/tag/v0.2.13
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

@@ -4,8 +4,8 @@
 param([switch]$VerifyOnly)
 
 $ErrorActionPreference = 'Stop'
-$version = '0.2.12'
-$sha256 = '5e8eaa8155483f44d0e8312d20673b6345a023656f3344b62d36f1d28a3778db'
+$version = '0.2.13'
+$sha256 = 'dfdb94e31388105bd20143b9e71ef1b9157a766a39bd343d97b097cd44096411'
 $url = "https://github.com/mjone2025/VoiceType/releases/download/v$version/VoiceType_$($version)_x64-setup.exe"
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceType'
 

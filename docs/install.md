@@ -1,6 +1,6 @@
 # Windows에 VoiceType 설치하기
 
-[설치 파일 다운로드](https://github.com/mjone2025/VoiceType/releases/download/v0.2.12/VoiceType_0.2.12_x64-setup.exe) · [릴리스 정보](https://github.com/mjone2025/VoiceType/releases/tag/v0.2.12) · [첫 설정](../README.md#빠른-시작)
+[설치 파일 다운로드](https://github.com/mjone2025/VoiceType/releases/download/v0.2.13/VoiceType_0.2.13_x64-setup.exe) · [릴리스 정보](https://github.com/mjone2025/VoiceType/releases/tag/v0.2.13) · [첫 설정](../README.md#빠른-시작)
 
 - **Windows 11 x64**와 **WebView2 Runtime**이 필요합니다. 현재 사용자 계정에 설치됩니다.
 - 코드 서명이 없어 **게시자 확인 경고**가 뜰 수 있습니다. 실행이 차단되면 보안 설정을 바꾸지 말고 관리자에게 문의하세요.
@@ -29,7 +29,7 @@ API 키는 내가 앱에 직접 입력할게.
    .\scripts\install.ps1
    ```
 
-3. 스크립트가 GitHub Releases에서 `v0.2.12` 설치 파일을 내려받고 SHA-256이 일치하면 NSIS 자동 설치를 실행합니다.
+3. 스크립트가 GitHub Releases에서 `v0.2.13` 설치 파일을 내려받고 SHA-256이 일치하면 NSIS 자동 설치를 실행합니다.
    - 같은 버전이나 상위 버전이 설치돼 있으면 그대로 둡니다.
    - 이전 버전이 실행 중이면 사용자가 트레이에서 VoiceType을 종료한 뒤 다시 시도합니다.
 4. 설치를 확인한 뒤 시작 메뉴에서 **VoiceType**을 열어 [첫 설정](../README.md#빠른-시작)을 하도록 안내합니다. API 키 입력, 결제, 크레딧 연결, 음성 전송 동의는 사용자가 직접 합니다.
@@ -46,13 +46,13 @@ API 키는 내가 앱에 직접 입력할게.
 설치 파일이 있는 폴더에서 PowerShell을 열고 아래 명령을 실행합니다.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\VoiceType_0.2.12_x64-setup.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\VoiceType_0.2.13_x64-setup.exe
 ```
 
-v0.2.12의 SHA-256은 아래와 같습니다. 대소문자는 구분하지 않습니다. **값이 다르면 파일을 실행하지 마세요.**
+v0.2.13의 SHA-256은 아래와 같습니다. 대소문자는 구분하지 않습니다. **값이 다르면 파일을 실행하지 마세요.**
 
 ```text
-5e8eaa8155483f44d0e8312d20673b6345a023656f3344b62d36f1d28a3778db
+dfdb94e31388105bd20143b9e71ef1b9157a766a39bd343d97b097cd44096411
 ```
 
 **설치 스크립트로 검증만 실행**
@@ -68,8 +68,8 @@ v0.2.12의 SHA-256은 아래와 같습니다. 대소문자는 구분하지 않�
 설치 파일이 있는 폴더에서 두 명령을 실행하세요.
 
 ```powershell
-gh release verify-asset v0.2.12 .\VoiceType_0.2.12_x64-setup.exe -R mjone2025/VoiceType
-gh attestation verify .\VoiceType_0.2.12_x64-setup.exe `
+gh release verify-asset v0.2.13 .\VoiceType_0.2.13_x64-setup.exe -R mjone2025/VoiceType
+gh attestation verify .\VoiceType_0.2.13_x64-setup.exe `
   --repo mjone2025/VoiceType `
   --signer-workflow mjone2025/VoiceType/.github/workflows/release.yml `
   --deny-self-hosted-runners
