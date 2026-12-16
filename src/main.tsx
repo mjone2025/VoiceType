@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
+import { UpdateDialog } from "./UpdateDialog";
 import {
   AudioLines,
   Check,
@@ -37,6 +38,7 @@ type Config = {
   prompt: string;
 };
 type Loaded = {
+  version: string;
   cfg: Config;
   devices: string[];
   hasKey: boolean;
@@ -379,6 +381,7 @@ function Settings() {
   const [key, setKey] = useState("");
   const [remove, forget] = useState(false);
   const [busy, working] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [error, warn] = useState("");
   const [done, saved] = useState(false);
   useEffect(() => {
@@ -403,7 +406,7 @@ function Settings() {
     JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!initial || !cfg || busy || needsShortcut) return;
+    if (!initial || !cfg || busy || installing || needsShortcut) return;
     working(true);
     warn("");
     try {
@@ -428,6 +431,13 @@ function Settings() {
         <header>
           <img src={mark} alt="" />
           <h1>VoiceType</h1>
+          <UpdateDialog
+            current={initial.version}
+            dirty={dirty}
+            busy={busy}
+            installing={installing}
+            setInstalling={setInstalling}
+          />
           <span className={"state " + (initial.cfg.enabled ? "on" : "")}>
             <i />
             {initial.cfg.enabled ? "받아쓰기 켜짐" : "받아쓰기 꺼짐"}
@@ -459,7 +469,7 @@ function Settings() {
             </div>
           )}
         </section>
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || installing}>
           <section className="card">
             <div className="row">
               <label htmlFor="key">
@@ -677,6 +687,7 @@ function Settings() {
           type="submit"
           disabled={
             busy ||
+            installing ||
             (!dirty && !initial.warning) ||
             needsShortcut ||
             (cfg.enabled && !hasKey)

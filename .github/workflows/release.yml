@@ -15,6 +15,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'mjone2025/VoiceType' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    environment: voicetype-release
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -32,12 +33,20 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $config = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json
+          $v = $config.version
+          if ([string]::IsNullOrWhiteSpace($config.plugins.updater.pubkey) -or !$config.plugins.updater.requireSignedVersion) {
+            throw 'Configure the public updater key and require signed versions before publishing'
+          }
           if ($v -notmatch '^\d+\.\d+\.\d+$' -or (Get-Content -Raw package.json | ConvertFrom-Json).version -ne $v) {
             throw 'Check the app and npm versions'
           }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$v") {
             throw 'Tag does not match app version'
+          }
+          $notes = @(Get-Content -LiteralPath "docs/releases/$v.md" -ErrorAction Stop)
+          if (!$notes.Count -or $notes.Count -gt 8 -or @($notes -notmatch '^- \S.{0,299}$').Count) {
+            throw 'Write 1 to 8 short release notes, each starting with a dash'
           }
           "value=$v" >> $env:GITHUB_OUTPUT
       - name: Build frontend
@@ -92,10 +101,38 @@ jobs:
           $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName).Hash.ToLowerInvariant()
           "sha256=$sha" >> $env:GITHUB_OUTPUT
           "Verified $($app.DisplayName) $($app.DisplayVersion) by $($app.Publisher) / $sha" >> $env:GITHUB_STEP_SUMMARY
+      - name: Sign the verified installer and bind its version
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY -or !$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+            throw 'The release signing credentials are missing'
+          }
+          $file = "src-tauri/target/release/bundle/nsis/VoiceType_$($env:VERSION)_x64-setup.exe"
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $env:VERSION $file *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed' }
+      - name: Verify signature against the app's public key
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = 'src-tauri/target/release/bundle/nsis'
+          cargo run --release --locked --manifest-path src-tauri/Cargo.toml --example verify_update -- src-tauri/tauri.conf.json $dir
+          Copy-Item -LiteralPath "docs/releases/$($env:VERSION).md" -Destination "$dir/changes.md"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64
-          path: src-tauri/target/release/bundle/nsis/VoiceType_${{ steps.version.outputs.value }}_x64-setup.exe
+          path: |
+            src-tauri/target/release/bundle/nsis/VoiceType_${{ steps.version.outputs.value }}_x64-setup.exe
+            src-tauri/target/release/bundle/nsis/VoiceType_${{ steps.version.outputs.value }}_x64-setup.exe.sig
+            src-tauri/target/release/bundle/nsis/changes.md
           if-no-files-found: error
           retention-days: 7
 
@@ -135,6 +172,16 @@ jobs:
             echo
             echo "이 파일은 Windows 코드 서명이 없어 게시자 확인 경고가 표시될 수 있습니다."
             echo
+            echo "## 변경 사항"
+            echo
+            cat changes.md
+            echo
+            echo "## 설치 안내"
+            echo
+            echo "처음 설치하거나 v0.2.14 이하에서 업데이트할 때는 EXE 파일만 받으세요. 기존 사용자는 트레이에서 VoiceType을 종료한 뒤 설치하세요."
+            echo
+            echo "v0.2.15부터 설정 창에서 업데이트할 수 있습니다. 앱이 서명 파일(.sig)을 자동으로 확인합니다."
+            echo
             echo "[처음 설정]($base#readme) · [API 키 발급]($base/blob/main/docs/openai.md) · [설치 파일 검증]($base/blob/main/docs/install.md)"
             echo
             echo "음성을 OpenAI로 전송하며 API 사용료가 발생합니다. 개인정보나 비밀번호는 말하지 마세요."
@@ -143,5 +190,5 @@ jobs:
             echo
             echo "    $SHA256"
           } > notes.md
-          gh release create "v$VERSION" "$FILE" --repo "$GITHUB_REPOSITORY" \
+          gh release create "v$VERSION" "$FILE" "$FILE.sig" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --draft --title "VoiceType v$VERSION · Windows 11 x64" --notes-file notes.md

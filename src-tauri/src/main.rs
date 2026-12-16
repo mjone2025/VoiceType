@@ -5,6 +5,7 @@ mod native_shortcut;
 mod openai;
 mod platform;
 mod super_key;
+mod update;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -193,6 +194,7 @@ impl Session {
 #[derive(Default)]
 struct State {
     cfg: Settings,
+    updating: bool,
     capturing: bool,
     super_monitor: Option<std::sync::mpsc::Sender<()>>,
     native: Option<native_shortcut::Binding>,
@@ -250,7 +252,8 @@ fn settings(app: AppHandle) -> Result<Value> {
     let state = app.state::<Shared>();
     let s = state.lock().unwrap();
     Ok(json!({
-        "cfg": s.cfg, "hasKey": has_key, "devices": devices, "warning": s.warning
+        "cfg": s.cfg, "hasKey": has_key, "devices": devices, "warning": s.warning,
+        "version": app.package_info().version
     }))
 }
 #[tauri::command]
@@ -281,6 +284,9 @@ fn save(app: AppHandle, mut cfg: Settings, key: Option<String>) -> Result<()> {
     let tmp = file.with_extension("tmp");
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
+    if s.updating {
+        return Err("업데이트 중에는 설정을 저장할 수 없습니다.");
+    }
     if s.active.is_some() {
         return Err("받아쓰기를 마친 뒤 저장하세요.");
     }
@@ -494,7 +500,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         session.signal(esc, pressed);
         return;
     }
-    if !s.cfg.enabled || !pressed || esc {
+    if s.updating || !s.cfg.enabled || !pressed || esc {
         return;
     }
     // Report a registered shortcut to the picker without starting a recording.
@@ -720,6 +726,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_settings(app)
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -731,7 +738,13 @@ fn main() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![settings, save, shortcut_capture])
+        .invoke_handler(tauri::generate_handler![
+            settings,
+            save,
+            shortcut_capture,
+            update::check_update,
+            update::install_update
+        ])
         .setup(|app| {
             let mut s = State::default();
             if let Ok(path) = path(app.handle()) {
