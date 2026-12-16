@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="296" height="56" viewBox="0 0 296 56" role="img" aria-labelledby="button-title">
+  <title id="button-title">Windows용 설치 파일 다운로드</title>
+  <rect x="1" y="1" width="294" height="54" rx="12" fill="#086849" stroke="#4f9e82" stroke-width="1.5"/>
+  <g fill="none" stroke="#baf6d6" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M33 17v15m-6-6 6 6 6-6m-15 7v5h18v-5"/>
+  </g>
+  <text x="164" y="34" fill="white" text-anchor="middle" font-family="Segoe UI, Apple SD Gothic Neo, Malgun Gothic, sans-serif" font-size="16" font-weight="bold">Windows용 설치 파일 다운로드</text>
+</svg>
