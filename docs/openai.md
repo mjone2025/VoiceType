@@ -2,49 +2,64 @@
 
 [VoiceType으로 돌아가기](../README.md) · [API 결제 화면](https://platform.openai.com/settings/organization/billing/) · [키 만들기](https://platform.openai.com/api-keys)
 
-**크레딧을 받은 API 조직과 키를 만드는 조직이 같아야 합니다.** 이미 사용 가능한 키와 잔액이 있으면 [앱에 키 저장하기](#앱에-키-저장하기)로 이동하세요.
+> 크레딧을 받은 **API 조직**과 키를 만드는 조직이 같아야 합니다. 이미 키와 잔액이 있다면 [앱에 저장](#2-앱에-저장)부터 시작하세요.
 
-## 구독 혜택 신청
+<a name="api-키-만들기"></a>
 
-유료 ChatGPT Pro 또는 Business 구독을 7일 이상 유지한 경우 [OpenAI의 신청 조건](https://developers.openai.com/ko-KR/api/docs/guides/chatgpt-api-credits)을 확인하세요. 구독이나 워크스페이스의 소유자이면서 연결할 API 조직의 소유자여야 합니다. 두 서비스에는 같은 이메일로 로그인하세요.
+## 1. API 키 발급
 
-| 구독 | 받을 수 있는 API 크레딧 |
-| --- | --- |
-| ChatGPT Pro 100 / 200 / 500 | 각각 월 $100 / $200 / $500 |
-| ChatGPT Business | 유료 Standard 좌석당 월 $20, Premium 좌석당 월 $100. 워크스페이스당 월 최대 $500 |
+1. [OpenAI API Keys](https://platform.openai.com/api-keys)에서 크레딧이 있는 조직과 사용할 프로젝트를 확인합니다.
+2. **Create new secret key**를 누르고 `VoiceType`처럼 알아보기 쉬운 이름으로 키를 만듭니다.
+3. 생성 직후 **Copy**를 누릅니다. 화면을 닫으면 전체 키를 다시 볼 수 없습니다.
 
-Codex에서 크레딧을 별도로 구입한 금액은 이 혜택의 기준에 포함되지 않습니다. ChatGPT Plus와 무료 체험도 대상에서 제외됩니다. 적용되는 플랜과 금액은 변경될 수 있습니다.
+키 한 개로 실시간 전사와 AI 문장교정을 모두 사용합니다. [API 키 권한 설정](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform#create-and-manage-api-keys)
 
-1. **신청**　Pro는 [ChatGPT 설정 → 결제](https://chatgpt.com/settings/billing)에서 API 크레딧 혜택을 선택하세요. Business는 워크스페이스 소유자가 결제 설정에서 신청합니다.
-2. **조직 선택**　VoiceType에 사용할 API 조직을 확인하고 연결합니다. API를 처음 사용한다면 개인 조직을 선택할 수 있습니다.
-3. **잔액 확인**　[API Platform → Billing → Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants)에서 연결한 조직의 지급액과 만료일을 확인하세요.
+<a name="앱에-키-저장하기"></a>
 
-[API Platform의 Billing](https://platform.openai.com/settings/organization/billing/)에서도 혜택을 신청할 수 있습니다. 한 곳에서만 연결하면 됩니다. 혜택이 보이지 않으면 [자격 및 계정 확인 방법](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)을 참고하세요.
+## 2. 앱에 저장
 
-첫 지급액은 남은 결제 기간에 따라 달라집니다. 자격이 유지되면 갱신 시 자동 지급되고, 남은 금액은 이월되지 않습니다. Business 연간 선결제는 연간 크레딧을 한 번에 받습니다. 연결을 해제하면 미사용 혜택이 사라지므로 조직을 신중히 선택하세요.
+1. VoiceType의 **OpenAI API 키** 칸을 클릭한 뒤 <kbd>Ctrl</kbd> + <kbd>V</kbd>로 붙여넣습니다. 키는 점으로 가려집니다.
+2. 음성을 OpenAI로 전송하는 데 동의하면 **받아쓰기 사용**을 체크합니다.
+3. **직접 설정**에서 [단축키를 지정](guide.md#단축키-설정)하고 **설정 저장**을 누릅니다.
 
-### 혜택이 없거나 잔액이 부족하다면
+키는 Windows 자격 증명 관리자에 저장되며 다음 실행부터 자동으로 사용됩니다.
 
-활성화된 혜택으로 VoiceType의 실시간 전사와 문장교정을 사용할 수 있습니다. 무료 크레딧을 모두 쓰면 구매한 잔액이 사용될 수 있습니다. 잔액이 없으면 [API 결제 설정](https://platform.openai.com/settings/organization/billing/)에서 [선불 크레딧 충전 방법](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing)을 확인하세요. 사용량은 [Usage](https://platform.openai.com/usage)에서 볼 수 있습니다.
+<details>
+<summary>API 키 복사와 붙여넣기 예시</summary>
 
-## API 키 만들기
+![OpenAI에서 만든 키를 Copy로 복사하고 VoiceType의 API 키 칸에 붙여넣은 다음 받아쓰기와 단축키를 설정하는 예시](images/voicetype-setup.png)
 
-1. [OpenAI API Keys](https://platform.openai.com/api-keys)를 엽니다. 크레딧이 있는 **조직과 프로젝트**를 확인하세요.
-2. **Create new secret key**를 선택합니다. 이름을 `VoiceType`으로 정하면 나중에 찾기 쉽습니다.
-3. 프로젝트를 확인하고 키를 만듭니다. 권한을 제한한다면 실시간 전사와 문장교정에 필요한 API를 사용할 수 있어야 합니다.
-4. 생성 직후 **Copy**를 누릅니다. 전체 키를 다시 볼 수 없으므로 복사한 키를 바로 앱에 붙여넣으세요.
+[처음 실행했을 때의 전체 화면 보기](images/first-run.png)
 
-키 한 개로 실시간 전사와 선택 사항인 AI 문장교정을 모두 사용합니다. 자세한 화면 안내는 [OpenAI의 프로젝트 및 키 관리 도움말](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform#create-and-manage-api-keys)을 참고하세요.
-
-## 앱에 키 저장하기
-
-<p align="center"><img src="images/first-run.png" width="610" alt="첫 실행 시 상단의 OpenAI API 키 입력칸과 받아쓰기 사용 체크박스, 그 아래의 단축키 직접 설정 버튼"></p>
-
-1. **OpenAI API 키**에 붙여넣습니다. 입력한 값은 가려집니다.
-2. 음성 전송에 동의하면 **OpenAI로 음성을 전송하고 받아쓰기 사용**을 체크합니다.
-3. **직접 설정**을 누르고 단축키를 지정한 뒤 **설정 저장**을 누릅니다. 키는 Windows 자격 증명 관리자에 저장됩니다.
+</details>
 
 > [!IMPORTANT]
-> API 키는 앱에 직접 입력하세요. AI 설치 대화, GitHub 이슈, 화면 캡처에 키를 넣지 마세요. 노출됐다면 [API Keys](https://platform.openai.com/api-keys)에서 해당 키를 폐기한 뒤 새 키를 발급하세요.
+> API 키는 앱에만 입력하세요. AI 대화, GitHub 이슈, 화면 캡처 등에 노출됐다면 [API Keys](https://platform.openai.com/api-keys)에서 즉시 폐기하고 새 키를 발급받으세요.
 
-[받아쓰기 예시 보기](../README.md) · [키 교체 및 삭제](guide.md#설정과-키-삭제)
+<a name="구독-혜택-신청"></a>
+<a name="혜택이-없거나-잔액이-부족하다면"></a>
+
+## 3. 크레딧 충전과 구독 혜택
+
+잔액이 없으면 아래 구독 혜택을 확인하거나 [API 결제 설정](https://platform.openai.com/settings/organization/billing/)에서 [선불 크레딧을 충전](https://help.openai.com/en/articles/8264644-setting-up-and-managing-prepaid-api-billing)하세요. [사용량 확인](https://platform.openai.com/usage)
+
+<details>
+<summary>ChatGPT Pro / Business 구독자 무료 API 크레딧 신청</summary>
+
+유료 **ChatGPT Pro 또는 Business**를 7일 이상 유지하고, 구독 또는 워크스페이스와 API 조직을 모두 소유한 경우 신청할 수 있습니다. 두 계정의 이메일 주소가 같아야 합니다. Plus·무료 체험·Codex 크레딧 별도 구매는 대상에 포함되지 않습니다.
+
+| 구독 | 월 API 크레딧 |
+| --- | --- |
+| ChatGPT Pro $100 / $200 / $500 | 각각 $100 / $200 / $500 |
+| ChatGPT Business | 유료 Standard 좌석당 $20 · Premium 좌석당 $100 · 워크스페이스당 최대 $500 |
+
+1. [ChatGPT 설정 → 결제](https://chatgpt.com/settings/billing) 또는 [API Platform → Billing](https://platform.openai.com/settings/organization/billing/)에서 혜택을 신청하고 VoiceType 키를 발급한 API 조직을 연결하세요. Business는 워크스페이스 결제 설정에서 신청합니다.
+2. [Billing → Credit grants](https://platform.openai.com/settings/organization/billing/credit-grants)에서 지급액과 만료일을 확인하세요.
+
+첫 지급액은 남은 결제 기간에 따라 달라집니다. Business 연간 선결제는 1년치를 한 번에 받습니다. 미사용 혜택은 이월되지 않으며 조직 연결을 해제하면 남은 무료 크레딧이 즉시 사라집니다.
+
+금액과 조건은 바뀔 수 있습니다. [OpenAI 공식 안내](https://developers.openai.com/api/docs/guides/chatgpt-api-credits) · [혜택이 보이지 않을 때](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
+
+</details>
+
+[받아쓰기 예시 보기](../README.md#사용-팁) · [키 교체 및 삭제](guide.md#종료-및-api-키-삭제)

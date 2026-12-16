@@ -1,6 +1,6 @@
 <h1 align="center"><img src="src/icon.svg" alt="" width="36" valign="middle"> VoiceType</h1>
 
-<p align="center">문서, 이메일, 채팅창에 말로 타이핑하는 Windows 앱입니다.</p>
+<p align="center">말한 내용을 커서 자리에 입력해 주는 Windows 음성 타이핑 앱입니다.</p>
 
 <p align="center">
   <picture>
@@ -10,36 +10,52 @@
 </p>
 
 <p align="center">
-  단축키를 한 번 눌러 말하고, 다시 누르면 커서 자리에 글이 들어갑니다. <a href="#사용법">사용법 보기</a>
-</p>
-
-<p align="center">
   <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.12/VoiceType_0.2.12_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.12">v0.2.12</a> · <a href="docs/install.md#ai에게-설치를-맡길-때">AI에게 설치 맡기기</a>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.12">v0.2.12</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
 
-공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [다운로드한 파일 확인하기](docs/install.md#다운로드만-검증할-때)
+<a name="처음-설정"></a>
 
-## 처음 설정
+## 빠른 시작
 
-마이크와 인터넷 연결, 본인의 [OpenAI API 키](docs/openai.md#api-키-만들기)가 필요합니다.
+마이크와 인터넷 연결, 본인의 [OpenAI API 키](docs/openai.md#1-api-키-발급)가 필요합니다.
 
-1. 설치 파일을 실행하고 VoiceType을 엽니다. 코드 서명이 없어 Windows에서 게시자 확인 경고가 뜰 수 있습니다.
-2. [OpenAI API Keys](https://platform.openai.com/api-keys)에서 **Create new secret key**를 누르고 키를 복사해 앱에 붙여넣습니다. 처음 한 번이면 됩니다.
-3. **받아쓰기 사용**을 체크하고 **직접 설정**에서 원하는 키를 누른 뒤 **설정 저장**을 누릅니다.
+1. VoiceType을 설치하고 실행합니다.
+2. [OpenAI API Keys](https://platform.openai.com/api-keys)에서 키를 발급받아 앱의 **OpenAI API 키** 칸에 붙여넣습니다.
+3. **받아쓰기 사용**을 켜고 **직접 설정**에서 단축키를 지정한 뒤 **설정 저장**을 누릅니다.
 
 <details>
-<summary>설정 화면 보기 · Ctrl + Shift를 지정한 예시</summary>
+<summary>API 키 입력 예시와 Windows 경고 안내</summary>
 
-<p align="center"><img src="docs/images/settings.png" width="610" alt="받아쓰기를 켜고 Ctrl + Shift를 단축키로 지정한 설정 화면"></p>
+![빠른 시작. OpenAI API Keys에서 Create new secret key로 키를 만들고 Copy를 누릅니다. VoiceType의 OpenAI API 키 칸을 클릭하고 Ctrl + V로 붙여넣으면 키가 가려집니다. 받아쓰기를 켜고 원하는 단축키를 지정한 뒤 저장하면 다음 실행부터 키를 자동으로 사용합니다.](docs/images/voicetype-setup.png)
+
+- 코드 서명이 없어 Windows에서 게시자 확인 경고가 뜰 수 있습니다.
+- 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [설치 파일 위변조 확인 방법](docs/install.md#다운로드만-검증할-때)
+- [실제 설정 화면 보기 · Ctrl + Shift를 지정한 예시](docs/images/settings.png)
 
 </details>
 
-## 사용법
+<details>
+<summary>단축키 지정 방법과 사용할 수 없는 키</summary>
 
-![말로 타이핑하기. 글을 쓸 곳을 클릭하고 단축키를 누르면 말한 내용이 화면 아래에 보입니다. 같은 단축키를 다시 누르면 커서 자리에 입력되고, Esc를 누르면 취소됩니다. 문장교정을 끄면 ‘목요일 아니 금요일에 봐요’가 그대로 입력되고, 켜면 ‘금요일에 봐요.’로 다듬어지는 예시입니다.](docs/images/voicetype-guide.png)
+기본 단축키는 없습니다. 예를 들어 <kbd>Ctrl</kbd> + <kbd>Shift</kbd>를 쓰려면 두 키를 함께 눌렀다가 모두 떼세요.
 
-빠르게 입력하려면 [AI 문장교정](docs/guide.md#ai-문장교정)을 꺼 두세요. 실시간 미리보기는 그대로 보이고, 전사가 끝나면 바로 입력됩니다.
+![단축키 입력칸이나 직접 설정을 클릭하고 원하는 키를 누른 다음 설정 저장을 누릅니다. Esc로 취소할 수 있습니다. 아래 표에서 사용할 수 없는 조합과 대안을 비교합니다.](docs/images/voicetype-shortcut.png)
+
+- 문자·숫자·스페이스는 `Ctrl` 또는 `Alt`와 함께 쓰세요. `Shift`만 더하면 지정할 수 없습니다.
+- `Esc`, `Tab`, `Fn`, `Caps Lock`, `F12`, `Alt + F4`, `Ctrl + Alt + Delete`는 사용할 수 없습니다.
+- 다른 앱과 충돌하면 다른 키로 바꿔 보세요. [단축키별 사용 조건과 예외](docs/guide.md#단축키-설정)
+
+</details>
+
+<a name="사용법"></a>
+
+## 사용 팁
+
+- 단축키를 한 번 눌러 말하고, 다시 눌러 입력하세요. <kbd>Esc</kbd>로 취소할 수 있습니다.
+- **빠른 입력**을 원하면 [AI 문장교정](docs/guide.md#ai-문장교정)을 끄세요. 실시간 미리보기는 유지되고 전사 직후 원문이 입력됩니다.
+
+![말로 타이핑하기. 글을 쓸 곳을 클릭하고 단축키를 누르면 말한 내용이 화면 아래에 보입니다. 문장교정을 끄면 ‘목요일 아니 금요일에 봐요’가 그대로 입력되고, 켜면 ‘금요일에 봐요.’로 다듬어지는 예시입니다.](docs/images/voicetype-guide.png)
 
 <details>
 <summary>문장교정 예시 더 보기</summary>
@@ -53,15 +69,21 @@
 
 ## 비용과 개인정보
 
-VoiceType은 무료이며, OpenAI API 사용료는 별도입니다. 문장교정을 끄면 실시간 전사 요금만 듭니다.
+앱은 무료입니다. 3분간 말하면 문장교정을 포함해 OpenAI API 사용료가 [약 70원](docs/guide.md#요금과-데이터-처리) 듭니다.
+
+음성은 OpenAI로 전송됩니다. **개인정보나 비밀번호는 말하지 마세요.**
+
+<details>
+<summary>요금 상세 및 개인정보 처리 안내</summary>
 
 | 기능 | OpenAI API와 모델 | [표준 요금](https://developers.openai.com/api/docs/pricing) |
 | --- | --- | --- |
 | 실시간 전사 | Realtime API · `gpt-live-transcribe` | 1분당 약 $0.017 (약 23원) |
 | AI 문장교정 (선택) | Responses API · `gpt-6-luna` | 100만 토큰당 입력 $0.10 · 출력 $0.50 |
 
-예를 들어 **A4 한 장(300단어)을 3분간 말하면** 문장교정까지 [약 70원](docs/guide.md#api-요금)이 듭니다. 1달러를 1,340원으로 계산했습니다.
+- A4 한 장(300단어)을 3분간 말하고, 1달러를 1,340원으로 가정한 예시입니다. 문장교정을 끄면 전사 요금만 듭니다.
+- 문장교정을 켜면 전사문도 OpenAI로 전송됩니다. VoiceType은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#요금과-데이터-처리).
 
-음성은 OpenAI로 전송되며, 문장교정을 켜면 전사문도 전송됩니다. VoiceType은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#데이터-처리). **개인정보나 비밀번호는 말하지 마세요.**
+</details>
 
 [API 키 발급과 크레딧 신청](docs/openai.md) · [사용 가이드](docs/guide.md) · [직접 빌드하기](docs/build.md) · [MIT 라이선스](LICENSE)
