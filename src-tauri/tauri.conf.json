@@ -1,0 +1,54 @@
+{
+  "productName": "VoiceType",
+  "version": "0.2.11",
+  "identifier": "app.voicetype.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "VoiceType",
+        "width": 740,
+        "height": 740,
+        "minWidth": 540,
+        "minHeight": 600,
+        "center": true
+      },
+      {
+        "label": "overlay",
+        "create": false,
+        "title": "VoiceType Live",
+        "visible": false,
+        "width": 420,
+        "height": 86,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "focus": false,
+        "focusable": false,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data:; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

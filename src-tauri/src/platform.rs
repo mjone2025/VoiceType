@@ -1,0 +1,332 @@
+use crate::Result;
+use windows::Win32::{System::Com::*, UI::Accessibility::*};
+use windows_sys::Win32::{
+    Security::Credentials::*,
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+fn target() -> Vec<u16> {
+    #[cfg(test)]
+    return format!("VoiceType/test/{}/credential\0", std::process::id())
+        .encode_utf16()
+        .collect();
+    #[cfg(not(test))]
+    "VoiceType/OpenAI/v1\0".encode_utf16().collect()
+}
+
+pub fn key() -> Result<Option<String>> {
+    let mut raw = std::ptr::null_mut();
+    unsafe {
+        if CredReadW(target().as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) == 0 {
+            return if std::io::Error::last_os_error().raw_os_error() == Some(1168) {
+                Ok(None)
+            } else {
+                Err("Windows 자격 증명을 읽지 못했습니다.")
+            };
+        }
+        let blob = (*raw).CredentialBlob;
+        let len = (*raw).CredentialBlobSize as usize;
+        let value = if blob.is_null() || len == 0 {
+            None
+        } else {
+            String::from_utf8(std::slice::from_raw_parts(blob, len).to_vec()).ok()
+        };
+        CredFree(raw.cast());
+        value.map(Some).ok_or("저장된 키를 다시 설정하세요.")
+    }
+}
+pub fn save_key(value: &str) -> Result<()> {
+    let mut name = target();
+    let mut bytes = value.as_bytes().to_vec();
+    let ok = unsafe {
+        if value.is_empty() {
+            CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0)
+        } else {
+            let cred = CREDENTIALW {
+                Type: CRED_TYPE_GENERIC,
+                TargetName: name.as_mut_ptr(),
+                Persist: CRED_PERSIST_LOCAL_MACHINE,
+                CredentialBlobSize: bytes.len() as u32,
+                CredentialBlob: bytes.as_mut_ptr(),
+                ..Default::default()
+            };
+            CredWriteW(&cred, 0)
+        }
+    };
+    if ok == 0 {
+        Err("Windows 자격 증명을 변경하지 못했습니다.")
+    } else {
+        Ok(())
+    }
+}
+
+pub fn foreground() -> usize {
+    unsafe { GetForegroundWindow() as usize }
+}
+// Showing a WebView using SW_SHOW can activate it even when it isn't focusable.
+// Keep both visibility transitions non-activating so the original editor retains focus.
+pub fn overlay_visible(window: &tauri::WebviewWindow, visible: bool) {
+    if let Ok(hwnd) = window.hwnd() {
+        let flags = SWP_NOMOVE
+            | SWP_NOSIZE
+            | SWP_NOACTIVATE
+            | SWP_NOZORDER
+            | if visible {
+                SWP_SHOWWINDOW
+            } else {
+                SWP_HIDEWINDOW
+            };
+        unsafe {
+            SetWindowPos(hwnd.0, std::ptr::null_mut(), 0, 0, 0, 0, flags);
+        }
+    }
+}
+pub fn escape_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_ESCAPE as i32) < 0 }
+}
+pub struct Com;
+impl Com {
+    pub fn init() -> Result<Self> {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+            .map_err(|_| "입력칸 확인에 실패했습니다.")?;
+        Ok(Self)
+    }
+}
+impl Drop for Com {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+pub struct Target {
+    hwnd: usize,
+    automation: IUIAutomation,
+    field: IUIAutomationElement,
+}
+const BLOCKED: &str =
+    "일반 텍스트 입력칸을 선택하세요. 암호나 확인할 수 없는 입력칸에서는 작동하지 않습니다.";
+pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
+fn focused(automation: &IUIAutomation) -> Result<IUIAutomationElement> {
+    unsafe {
+        let el = automation.GetFocusedElement().map_err(|_| BLOCKED)?;
+        if el.CurrentIsPassword().map_err(|_| BLOCKED)?.as_bool() {
+            return Err(BLOCKED);
+        }
+        let kind = el.CurrentControlType().map_err(|_| BLOCKED)?;
+        if ![
+            UIA_EditControlTypeId,
+            UIA_DocumentControlTypeId,
+            UIA_ComboBoxControlTypeId,
+        ]
+        .contains(&kind)
+        {
+            return Err(BLOCKED);
+        }
+        Ok(el)
+    }
+}
+impl Target {
+    pub fn new(hwnd: usize) -> Result<Self> {
+        if hwnd == 0 || hwnd != foreground() {
+            return Err(CHANGED);
+        }
+        let automation: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|_| BLOCKED)?;
+        let field = focused(&automation)?;
+        Ok(Self {
+            hwnd,
+            automation,
+            field,
+        })
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.hwnd != foreground() {
+            return Err(CHANGED);
+        }
+        let now = focused(&self.automation)?;
+        if !unsafe { self.automation.CompareElements(&self.field, &now) }
+            .map_err(|_| CHANGED)?
+            .as_bool()
+        {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+    fn check_insert(&self) -> Result<()> {
+        self.check()?;
+        if modifiers_down() || foreground() != self.hwnd {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+    pub fn insert(&self, text: &str, corrected: bool) -> Result<()> {
+        if text.is_empty() {
+            return Err("입력할 내용이 없습니다.");
+        }
+        let multiline = corrected && text.contains(['\n', '\r']);
+        let native_lines = multiline && native_multiline_edit(&self.field);
+        if multiline && !native_lines {
+            // WebView2 drops LF packets. SetValue replaces the entire field, so
+            // only use it for a confirmed empty multiline text box.
+            self.check_insert()?;
+            if let Some(value) = multiline_value(&self.field) {
+                let content = windows::core::BSTR::from(typing_text(text, true).as_str());
+                self.check_insert()?;
+                if unsafe { value.CurrentValue() }.is_ok_and(|v| empty_editor_value(&v)) {
+                    return unsafe { value.SetValue(&content) }
+                        .map_err(|_| "이 입력칸에 여러 줄을 입력할 수 없습니다.");
+                }
+            }
+        }
+        let events = unicode_events(text, native_lines);
+        self.check_insert()?;
+        let sent = unsafe {
+            SendInput(
+                events.len() as u32,
+                events.as_ptr(),
+                size_of::<INPUT>() as i32,
+            )
+        };
+        if sent != events.len() as u32 {
+            return Err("이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.");
+        }
+        Ok(())
+    }
+}
+// Chromium can expose the placeholder <br> of an empty chat editor as one LF.
+// Do not trim other whitespace or replace a draft containing multiple breaks.
+fn empty_editor_value(value: &[u16]) -> bool {
+    matches!(value, [] | [10])
+}
+fn native_multiline_edit(field: &IUIAutomationElement) -> bool {
+    unsafe {
+        let Ok(handle) = field.CurrentNativeWindowHandle() else {
+            return false;
+        };
+        if handle.0.is_null() || GetWindowLongW(handle.0, GWL_STYLE) & ES_MULTILINE == 0 {
+            return false;
+        }
+        let mut class = [0; 64];
+        let len = GetClassNameW(handle.0, class.as_mut_ptr(), class.len() as i32);
+        let name = String::from_utf16_lossy(&class[..len as usize]).to_ascii_lowercase();
+        matches!(
+            name.as_str(),
+            "edit" | "richedit20w" | "richedit50w" | "richeditd2dpt"
+        )
+    }
+}
+fn multiline_value(field: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> {
+    unsafe {
+        if field.CurrentControlType().ok()? != UIA_EditControlTypeId
+            || !field
+                .CurrentAriaProperties()
+                .ok()?
+                .to_string()
+                .split(';')
+                .any(|p| p.trim().eq_ignore_ascii_case("multiline=true"))
+        {
+            return None;
+        }
+        let value = field
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()?;
+        (!value.CurrentIsReadOnly().ok()?.as_bool()).then_some(value)
+    }
+}
+pub fn modifiers_down() -> bool {
+    [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|&vk| unsafe { GetAsyncKeyState(vk as i32) } < 0)
+}
+fn typing_text(text: &str, keep_lines: bool) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace(|c: char| c.is_control() && !(keep_lines && c == '\n'), " ")
+}
+// Native multiline edits accept LF as text. Never send Enter, Tab or clipboard shortcuts.
+fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
+    typing_text(text, keep_lines)
+        .encode_utf16()
+        .flat_map(|unit| {
+            [0, KEYEVENTF_KEYUP].map(|up| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | up,
+                        ..Default::default()
+                    },
+                },
+            })
+        })
+        .collect()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn isolated_credential_roundtrip() {
+        assert_eq!(key(), Ok(None));
+        save_key("non-secret test value").unwrap();
+        let retrieved = key();
+        save_key("").unwrap();
+        assert!(
+            retrieved.as_ref().ok().and_then(|v| v.as_deref()) == Some("non-secret test value")
+        );
+        assert_eq!(key(), Ok(None));
+    }
+    #[test]
+    fn unicode_packet_pairs() {
+        let events = unicode_events("한\n🌙", false);
+        assert_eq!(events.len(), 8);
+        unsafe {
+            assert_eq!(events[2].Anonymous.ki.wScan, 32);
+            assert_eq!(
+                events[1].Anonymous.ki.dwFlags,
+                KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+            );
+        }
+    }
+    #[test]
+    fn only_empty_or_one_placeholder_line_is_replaceable() {
+        assert!(empty_editor_value(&[]));
+        assert!(empty_editor_value(&[10]));
+        for draft in [
+            " ",
+            "\t",
+            "\n\n",
+            " \n",
+            "원래 글\n",
+            "\n미완성",
+            "\u{fffc}",
+        ] {
+            assert!(!empty_editor_value(
+                &draft.encode_utf16().collect::<Vec<_>>()
+            ));
+        }
+    }
+    #[test]
+    fn multiline_packets_keep_line_feeds_without_enter_or_tab() {
+        let input = "1. 초안\r\n2. 검토\n\n마감\t내일";
+        assert_eq!(typing_text(input, false), "1. 초안 2. 검토  마감 내일");
+        let events = unicode_events(input, true);
+        let units: Vec<_> = events
+            .chunks_exact(2)
+            .map(|pair| unsafe {
+                let key = pair[0].Anonymous.ki;
+                assert_eq!(key.wVk, 0);
+                assert_eq!(key.dwFlags, KEYEVENTF_UNICODE);
+                assert_eq!(
+                    pair[1].Anonymous.ki.dwFlags,
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                );
+                key.wScan
+            })
+            .collect();
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "1. 초안\n2. 검토\n\n마감 내일"
+        );
+    }
+}

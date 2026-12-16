@@ -1,0 +1,37 @@
+# Local tools, dependencies and build output
+.tools/
+release/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.exe
+*.msi
+*.dll
+*.pdb
+
+# Local settings, secrets and diagnostic files
+.env*
+settings.json
+settings.json.tmp
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+*.local
+*.tmp
+.vscode/
+.idea/
+.codex/
+.claude/
+.DS_Store
+Thumbs.db
+
+# Local recordings
+*.wav
+*.pcm
+*.m4a
+*.mp3
+*.flac
+*.webm
