@@ -4,8 +4,8 @@
 param([switch]$VerifyOnly)
 
 $ErrorActionPreference = 'Stop'
-$version = '0.2.13'
-$sha256 = 'dfdb94e31388105bd20143b9e71ef1b9157a766a39bd343d97b097cd44096411'
+$version = '0.2.14'
+$sha256 = '5ef784a63e4bcbf3e3d8de5232c31d9ae7aef5684ef2c7511c9a613503d6420c'
 $url = "https://github.com/mjone2025/VoiceType/releases/download/v$version/VoiceType_$($version)_x64-setup.exe"
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceType'
 
@@ -27,9 +27,14 @@ if (-not $VerifyOnly) {
         throw 'VoiceType requires Windows x64.'
     }
     $existing = Get-VoiceTypeInstallation
-    if ($existing -and [version]$existing.DisplayVersion -ge [version]$version) {
-        Write-Output "VoiceType $($existing.DisplayVersion) is already installed."
-        return
+    if ($existing) {
+        # A release candidate is older than the stable build with the same core version.
+        $parts = $existing.DisplayVersion.Split('-', 2)
+        $core = [version]$parts[0]
+        if ($core -gt [version]$version -or ($core -eq [version]$version -and $parts.Count -eq 1)) {
+            Write-Output "VoiceType $($existing.DisplayVersion) is already installed."
+            return
+        }
     }
     if (Get-Process -Name voicetype -ErrorAction SilentlyContinue) {
         throw 'Exit VoiceType from the system tray before installing.'

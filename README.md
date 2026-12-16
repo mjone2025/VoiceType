@@ -10,9 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.13/VoiceType_0.2.13_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.13">v0.2.13</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.14/VoiceType_0.2.14_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.14">v0.2.14</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
+
+이미 설치했다면 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 실행하세요. [업데이트 방법](docs/install.md#업데이트)
 
 <a name="처음-설정"></a>
 
