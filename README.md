@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.15/VoiceType_0.2.15_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.15">v0.2.15</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.16/VoiceType_0.2.16_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.16">v0.2.16</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
 
-v0.2.14 이하에서는 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 한 번 실행하세요. 이후에는 설정 창에서 **업데이트 확인**을 누르면 됩니다. [업데이트 방법](docs/install.md#업데이트)
+v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.14 이하에서는 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 실행하세요. [업데이트 방법](docs/install.md#업데이트)
 
 <a name="처음-설정"></a>
 
@@ -55,6 +55,7 @@ v0.2.14 이하에서는 트레이에서 VoiceType을 **종료**한 뒤 위 설�
 ## 사용 팁
 
 - 단축키를 한 번 눌러 말하고, 다시 눌러 입력하세요. <kbd>Esc</kbd>로 취소할 수 있습니다.
+- 로그인할 때마다 바로 쓰려면 설정 맨 아래에서 [Windows 시작 시 자동 실행](docs/guide.md#windows-시작-시-자동-실행)을 체크하고 저장하세요. 기본값은 꺼짐입니다.
 - **빠른 입력**을 원하면 [AI 문장교정](docs/guide.md#ai-문장교정)을 끄세요. 실시간 미리보기는 유지되고 전사 직후 원문이 입력됩니다.
 - **AI 문장교정**에서 개발 용어와 의학·치의학 용어의 영어 표기를 따로 선택할 수 있습니다. 기본으로 개발 용어만 영어로 바꿉니다.
 

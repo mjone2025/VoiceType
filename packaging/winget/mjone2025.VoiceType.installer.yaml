@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: mjone2025.VoiceType
-PackageVersion: 0.2.15
+PackageVersion: 0.2.16
 MinimumOSVersion: 10.0.22000.0
 InstallerType: nullsoft
 Scope: user
@@ -9,7 +9,7 @@ UpgradeBehavior: install
 ProductCode: VoiceType
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/mjone2025/VoiceType/releases/download/v0.2.15/VoiceType_0.2.15_x64-setup.exe
-  InstallerSha256: A9EE2DBBEAE567101D4BDFDECB82F61518D7A786FA81EE889781F9600133525E
+  InstallerUrl: https://github.com/mjone2025/VoiceType/releases/download/v0.2.16/VoiceType_0.2.16_x64-setup.exe
+  InstallerSha256: 3926D3D47ABAAE974E4503E1A2E079D2A3AD56036B042D62039BE247C2A583CC
 ManifestType: installer
 ManifestVersion: 1.28.0
