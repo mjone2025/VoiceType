@@ -25,7 +25,6 @@ settings.json.tmp
 .idea/
 .codex/
 .claude/
-.archify/
 .DS_Store
 Thumbs.db
 
