@@ -102,27 +102,94 @@ pub struct Target {
     hwnd: usize,
     automation: IUIAutomation,
     field: IUIAutomationElement,
+    // A UIA provider can reuse its panel element across multiple child editors.
+    caret_owner: Option<usize>,
 }
 const BLOCKED: &str =
-    "일반 텍스트 입력칸을 선택하세요. 암호나 확인할 수 없는 입력칸에서는 작동하지 않습니다.";
+    "입력할 곳을 클릭하세요. 암호란이나 입력이 가능한지 확인할 수 없는 곳에서는 사용할 수 없습니다.";
 pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
-fn focused(automation: &IUIAutomation) -> Result<IUIAutomationElement> {
+
+fn needs_native_caret(kind: UIA_CONTROLTYPE_ID) -> Result<bool> {
+    if [
+        UIA_EditControlTypeId,
+        UIA_DocumentControlTypeId,
+        UIA_ComboBoxControlTypeId,
+    ]
+    .contains(&kind)
+    {
+        Ok(false)
+    } else if [UIA_PaneControlTypeId, UIA_CustomControlTypeId].contains(&kind) {
+        Ok(true)
+    } else {
+        Err(BLOCKED)
+    }
+}
+
+fn owns_text_caret(root: usize, owner: usize, gui: &GUITHREADINFO) -> bool {
+    // GUI_CARETBLINKING changes while typing. The owner is stable even when the
+    // caret isn't in the visible phase of its blink cycle.
+    let busy = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE;
+    root != 0
+        && owner != 0
+        && gui.flags & busy == 0
+        && gui.hwndActive as usize == root
+        && gui.hwndFocus as usize == owner
+        && gui.hwndCaret as usize == owner
+}
+
+fn check_caret(root: usize, owner: usize) -> Result<()> {
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
     unsafe {
-        let el = automation.GetFocusedElement().map_err(|_| BLOCKED)?;
-        if el.CurrentIsPassword().map_err(|_| BLOCKED)?.as_bool() {
-            return Err(BLOCKED);
-        }
-        let kind = el.CurrentControlType().map_err(|_| BLOCKED)?;
-        if ![
-            UIA_EditControlTypeId,
-            UIA_DocumentControlTypeId,
-            UIA_ComboBoxControlTypeId,
-        ]
-        .contains(&kind)
+        // Thread 0 queries the foreground input queue, not a background editor
+        // that happens to remember its own last focused child.
+        if GetGUIThreadInfo(0, &mut gui) == 0
+            || !owns_text_caret(root, owner, &gui)
+            || GetAncestor(gui.hwndFocus, GA_ROOT) as usize != root
+            || IsWindowVisible(gui.hwndFocus) == 0
+            || IsWindowEnabled(gui.hwndFocus) == 0
         {
             return Err(BLOCKED);
         }
-        Ok(el)
+        let style = GetWindowLongW(gui.hwndFocus, GWL_STYLE);
+        if style == 0 || style & (ES_PASSWORD | ES_READONLY) != 0 {
+            return Err(BLOCKED);
+        }
+    }
+    Ok(())
+}
+
+fn focused(automation: &IUIAutomation) -> Result<(IUIAutomationElement, Option<usize>)> {
+    unsafe {
+        let el = automation.GetFocusedElement().map_err(|_| BLOCKED)?;
+        if el.CurrentIsPassword().map_err(|_| BLOCKED)?.as_bool()
+            || !el.CurrentIsEnabled().map_err(|_| BLOCKED)?.as_bool()
+        {
+            return Err(BLOCKED);
+        }
+        let require_caret = needs_native_caret(el.CurrentControlType().map_err(|_| BLOCKED)?)?;
+        if let Ok(value) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+            if value.CurrentIsReadOnly().map_err(|_| BLOCKED)?.as_bool() {
+                return Err(BLOCKED);
+            }
+        }
+        if !require_caret {
+            return Ok((el, None));
+        }
+        // Custom Windows editors may expose neither TextPattern nor ValuePattern.
+        // Check protection flags only. Never request text to probe editability.
+        if let Ok(legacy) = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+            UIA_LegacyIAccessiblePatternId,
+        ) {
+            let flags = legacy.CurrentState().map_err(|_| BLOCKED)?;
+            if flags & (STATE_SYSTEM_PROTECTED | STATE_SYSTEM_READONLY) != 0 {
+                return Err(BLOCKED);
+            }
+        }
+        let owner = el.CurrentNativeWindowHandle().map_err(|_| BLOCKED)?.0 as usize;
+        Ok((el, Some(owner)))
     }
 }
 impl Target {
@@ -133,23 +200,34 @@ impl Target {
         let automation: IUIAutomation =
             unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
                 .map_err(|_| BLOCKED)?;
-        let field = focused(&automation)?;
+        let (field, caret_owner) = focused(&automation)?;
+        if let Some(owner) = caret_owner {
+            check_caret(hwnd, owner)?;
+        }
+        if foreground() != hwnd {
+            return Err(CHANGED);
+        }
         Ok(Self {
             hwnd,
             automation,
             field,
+            caret_owner,
         })
     }
     pub fn check(&self) -> Result<()> {
         if self.hwnd != foreground() {
             return Err(CHANGED);
         }
-        let now = focused(&self.automation)?;
-        if !unsafe { self.automation.CompareElements(&self.field, &now) }
-            .map_err(|_| CHANGED)?
-            .as_bool()
+        let (now, owner) = focused(&self.automation).map_err(|_| CHANGED)?;
+        if self.caret_owner != owner
+            || !unsafe { self.automation.CompareElements(&self.field, &now) }
+                .map_err(|_| CHANGED)?
+                .as_bool()
         {
             return Err(CHANGED);
+        }
+        if let Some(owner) = owner {
+            check_caret(self.hwnd, owner).map_err(|_| CHANGED)?;
         }
         Ok(())
     }
@@ -164,7 +242,8 @@ impl Target {
         if text.is_empty() {
             return Err("입력할 내용이 없습니다.");
         }
-        let multiline = corrected && text.contains(['\n', '\r']);
+        // A caret proves where to type, not how a custom control handles newlines.
+        let multiline = self.caret_owner.is_none() && corrected && text.contains(['\n', '\r']);
         let native_lines = multiline && native_multiline_edit(&self.field);
         if multiline && !native_lines {
             // WebView2 drops LF packets. SetValue replaces the entire field, so
@@ -265,6 +344,69 @@ fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_nonstandard_editors_require_a_native_caret() {
+        for kind in [
+            UIA_EditControlTypeId,
+            UIA_DocumentControlTypeId,
+            UIA_ComboBoxControlTypeId,
+        ] {
+            assert_eq!(needs_native_caret(kind), Ok(false));
+        }
+        for kind in [UIA_PaneControlTypeId, UIA_CustomControlTypeId] {
+            assert_eq!(needs_native_caret(kind), Ok(true));
+        }
+        for kind in [
+            UIA_ButtonControlTypeId,
+            UIA_TextControlTypeId,
+            UIA_WindowControlTypeId,
+            UIA_MenuControlTypeId,
+        ] {
+            assert_eq!(needs_native_caret(kind), Err(BLOCKED));
+        }
+    }
+
+    fn editor_gui() -> GUITHREADINFO {
+        GUITHREADINFO {
+            hwndActive: 1usize as _,
+            hwndFocus: 2usize as _,
+            hwndCaret: 2usize as _,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn caret_must_belong_to_the_focused_child_in_the_same_window() {
+        let mut gui = editor_gui();
+        assert!(owns_text_caret(1, 2, &gui));
+        assert!(!owns_text_caret(3, 2, &gui));
+        assert!(!owns_text_caret(1, 3, &gui));
+        gui.hwndFocus = 3usize as _;
+        assert!(!owns_text_caret(1, 2, &gui));
+        assert!(!owns_text_caret(1, 3, &gui));
+        gui.hwndCaret = std::ptr::null_mut();
+        assert!(!owns_text_caret(1, 3, &gui));
+        gui.hwndFocus = std::ptr::null_mut();
+        assert!(!owns_text_caret(1, 0, &gui));
+    }
+
+    #[test]
+    fn caret_blink_is_allowed_but_menu_and_window_drags_are_not() {
+        let mut gui = editor_gui();
+        gui.flags = GUI_CARETBLINKING;
+        assert!(owns_text_caret(1, 2, &gui));
+        for flag in [
+            GUI_INMENUMODE,
+            GUI_POPUPMENUMODE,
+            GUI_SYSTEMMENUMODE,
+            GUI_INMOVESIZE,
+        ] {
+            gui.flags = flag | GUI_CARETBLINKING;
+            assert!(!owns_text_caret(1, 2, &gui));
+        }
+    }
+
     #[test]
     fn isolated_credential_roundtrip() {
         assert_eq!(key(), Ok(None));

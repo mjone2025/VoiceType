@@ -774,16 +774,21 @@ fn main() {
                 .lock()
                 .unwrap()
                 .refresh_monitor(app.handle());
+            let title = format!("VoiceType v{}", app.package_info().version);
             // The main webview may request settings while the other window is being built.
             for config in app.config().app.windows.iter().rev() {
-                tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+                let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+                if config.label == "main" {
+                    builder = builder.title(&title);
+                }
+                builder.build()?;
             }
             let open = MenuItem::with_id(app, "settings", "VoiceType 설정", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("VoiceType")
+                .tooltip(title)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "settings" => show_settings(app),
