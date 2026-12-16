@@ -9,7 +9,9 @@ Windows 11 x64와 WebView2 Runtime이 필요합니다. 설치 프로그램을 �
 설치 권한이 있는 PC용 AI 도구에 다음 문장을 복사해 주세요.
 
 ```text
-https://github.com/mjone2025/VoiceType 을 읽고 이 Windows PC에 VoiceType을 설치해 줘. 설치가 끝나면 알려 줘. API 키는 내가 앱에 직접 입력할게.
+https://github.com/mjone2025/VoiceType
+이 저장소의 docs/install.md를 따라 내 Windows PC에 VoiceType을 설치해 줘.
+API 키는 내가 앱에 직접 입력할게.
 ```
 
 ## 설치 도구용 절차
@@ -22,7 +24,7 @@ https://github.com/mjone2025/VoiceType 을 읽고 이 Windows PC에 VoiceType을
    ```
 
 3. 스크립트는 GitHub Releases에서 v0.2.11 설치 파일을 다운로드하고 SHA-256을 대조한 뒤 [NSIS 자동 설치](https://v2.tauri.app/distribute/microsoft-store/)를 실행합니다. 앱이 실행 중이면 먼저 사용자가 트레이에서 종료해야 합니다. 같은 버전이나 상위 버전이 설치돼 있으면 그대로 둡니다.
-4. 설치 결과가 확인되면 사용자에게 시작 메뉴에서 **VoiceType**을 열어 [키와 단축키를 설정](../README.md#처음-한-번만-설정하세요)하도록 안내합니다. 키 입력, 결제, 크레딧 연결, 음성 전송 동의는 사용자가 직접 합니다.
+4. 설치 결과가 확인되면 사용자에게 시작 메뉴에서 **VoiceType**을 열어 [키와 단축키를 설정](../README.md#처음-설정)하도록 안내합니다. 키 입력, 결제, 크레딧 연결, 음성 전송 동의는 사용자가 직접 합니다.
 
 ## 다운로드만 검증할 때
 

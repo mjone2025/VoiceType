@@ -47,4 +47,4 @@ Codex에서 크레딧을 별도로 구입한 금액은 이 혜택의 기준에 �
 > [!IMPORTANT]
 > API 키는 앱에 직접 입력하세요. AI 설치 대화, GitHub 이슈, 화면 캡처에 키를 넣지 마세요. 노출됐다면 [API Keys](https://platform.openai.com/api-keys)에서 해당 키를 폐기한 뒤 새 키를 발급하세요.
 
-[첫 문장 입력하기](../README.md#첫-문장-입력하기) · [키 교체 및 삭제](guide.md#설정과-키-삭제)
+[받아쓰기 예시 보기](../README.md) · [키 교체 및 삭제](guide.md#설정과-키-삭제)
