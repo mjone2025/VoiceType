@@ -25,6 +25,16 @@ const SEEK_PAUSE: usize = 180 * PCM_PER_SECOND;
 const ROLL_OVER: usize = 240 * PCM_PER_SECOND;
 const QUIET_GAP: usize = PCM_PER_SECOND / 2;
 
+// Keep short requests responsive. At rollover leave room for the next
+// connection inside the 40-second audio queue.
+fn final_wait_for(bytes: usize) -> Duration {
+    Duration::from_secs(12 + (bytes / (20 * PCM_PER_SECOND)).min(12) as u64)
+}
+
+fn cleanup_wait_for(text: &str) -> Duration {
+    Duration::from_secs(8 + (text.chars().count() / 160).min(12) as u64)
+}
+
 fn session(language: &str) -> Value {
     let mut model = json!({"model":"gpt-live-transcribe","delay":"low"});
     if !language.is_empty() {
@@ -112,8 +122,10 @@ impl Turn {
     fn push(&mut self, pcm: &[u8]) -> bool {
         self.bytes += pcm.len();
         if pcm
-            .chunks_exact(2)
-            .all(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() <= 64)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|&s| i16::from_le_bytes(s).unsigned_abs() <= 64)
         {
             self.quiet += pcm.len();
         } else {
@@ -175,7 +187,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
                 }
                 send(&mut ws, json!({"type":"input_audio_buffer.commit"})).await?;
                 committed = true;
-                final_wait.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(12));
+                final_wait.as_mut().reset(tokio::time::Instant::now()+final_wait_for(turn.bytes));
             },
             message=ws.next()=>{
                 let event:Value=match message {
@@ -304,7 +316,7 @@ fn cleanup_parts(mut raw: &str) -> impl Iterator<Item = &str> {
 pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(8))
         .build()
         .ok()?;
     let mut result = String::new();
@@ -316,6 +328,7 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
         }
         let response = client
             .post("https://api.openai.com/v1/responses")
+            .timeout(cleanup_wait_for(trimmed))
             .bearer_auth(key)
             .json(&cleanup_request(cfg, trimmed))
             .send()
@@ -338,6 +351,17 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
 mod tests {
     use super::*;
     use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[test]
+    fn longer_turns_get_bounded_extra_time() {
+        assert_eq!(final_wait_for(5 * PCM_PER_SECOND).as_secs(), 12);
+        assert_eq!(final_wait_for(SEEK_PAUSE).as_secs(), 21);
+        assert_eq!(final_wait_for(ROLL_OVER).as_secs(), 24);
+        assert_eq!(final_wait_for(usize::MAX).as_secs(), 24);
+        assert_eq!(cleanup_wait_for("짧은 글").as_secs(), 8);
+        assert_eq!(cleanup_wait_for(&"한".repeat(1600)).as_secs(), 18);
+        assert_eq!(cleanup_wait_for(&"a".repeat(2000)).as_secs(), 20);
+    }
 
     #[test]
     fn long_cleanup_keeps_unicode_and_sentence_boundaries() {

@@ -107,6 +107,7 @@ pub struct Target {
 }
 const BLOCKED: &str =
     "입력할 곳을 클릭하세요. 암호란이나 입력이 가능한지 확인할 수 없는 곳에서는 사용할 수 없습니다.";
+pub const HELD: &str = "Ctrl, Shift, Alt 또는 Windows 키를 놓아 주세요.";
 pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
 
 fn needs_native_caret(kind: UIA_CONTROLTYPE_ID) -> Result<bool> {
@@ -233,12 +234,24 @@ impl Target {
     }
     fn check_insert(&self) -> Result<()> {
         self.check()?;
-        if modifiers_down() || foreground() != self.hwnd {
+        if foreground() != self.hwnd {
             return Err(CHANGED);
+        }
+        if modifiers_down() {
+            return Err(HELD);
         }
         Ok(())
     }
-    pub fn insert(&self, text: &str, corrected: bool) -> Result<()> {
+    pub fn insert(
+        &self,
+        text: &str,
+        corrected: bool,
+        check_cancel: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let check = || {
+            self.check_insert()?;
+            check_cancel()
+        };
         if text.is_empty() {
             return Err("입력할 내용이 없습니다.");
         }
@@ -248,30 +261,63 @@ impl Target {
         if multiline && !native_lines {
             // WebView2 drops LF packets. SetValue replaces the entire field, so
             // only use it for a confirmed empty multiline text box.
-            self.check_insert()?;
+            check()?;
             if let Some(value) = multiline_value(&self.field) {
                 let content = windows::core::BSTR::from(typing_text(text, true).as_str());
-                self.check_insert()?;
                 if unsafe { value.CurrentValue() }.is_ok_and(|v| empty_editor_value(&v)) {
+                    check()?;
                     return unsafe { value.SetValue(&content) }
                         .map_err(|_| "이 입력칸에 여러 줄을 입력할 수 없습니다.");
                 }
             }
         }
-        let events = unicode_events(text, native_lines);
-        self.check_insert()?;
-        let sent = unsafe {
+        send_batches(&typing_text(text, native_lines), check, |events| unsafe {
             SendInput(
                 events.len() as u32,
                 events.as_ptr(),
                 size_of::<INPUT>() as i32,
             )
-        };
-        if sent != events.len() as u32 {
-            return Err("이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.");
-        }
-        Ok(())
+        })
     }
+}
+
+// Chunk the normalized text at Unicode scalar boundaries so CRLF and UTF-16
+// surrogate pairs survive chunking. Never replay a chunk after a short write.
+const BATCH_CHARS: usize = 256;
+const PARTIAL: &str = "일부만 입력됐을 수 있습니다. 입력한 내용을 확인하세요.";
+const REJECTED: &str = "이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.";
+
+fn send_batches(
+    mut text: &str,
+    mut check: impl FnMut() -> Result<()>,
+    mut send: impl FnMut(&[INPUT]) -> u32,
+) -> Result<()> {
+    let mut started = false;
+    while !text.is_empty() {
+        let end = text
+            .char_indices()
+            .nth(BATCH_CHARS)
+            .map_or(text.len(), |(i, _)| i);
+        let (part, rest) = text.split_at(end);
+        let events = unicode_events(part);
+        if started {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        if let Err(e) = check() {
+            return Err(if started { PARTIAL } else { e });
+        }
+        let count = send(&events);
+        if count != events.len() as u32 {
+            return Err(if started || count > 0 {
+                PARTIAL
+            } else {
+                REJECTED
+            });
+        }
+        started = true;
+        text = rest;
+    }
+    Ok(())
 }
 // Chromium can expose the placeholder <br> of an empty chat editor as one LF.
 // Do not trim other whitespace or replace a draft containing multiple breaks.
@@ -324,9 +370,8 @@ fn typing_text(text: &str, keep_lines: bool) -> String {
         .replace(|c: char| c.is_control() && !(keep_lines && c == '\n'), " ")
 }
 // Native multiline edits accept LF as text. Never send Enter, Tab or clipboard shortcuts.
-fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
-    typing_text(text, keep_lines)
-        .encode_utf16()
+fn unicode_events(text: &str) -> Vec<INPUT> {
+    text.encode_utf16()
         .flat_map(|unit| {
             [0, KEYEVENTF_KEYUP].map(|up| INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -420,7 +465,7 @@ mod tests {
     }
     #[test]
     fn unicode_packet_pairs() {
-        let events = unicode_events("한\n🌙", false);
+        let events = unicode_events(&typing_text("한\n🌙", false));
         assert_eq!(events.len(), 8);
         unsafe {
             assert_eq!(events[2].Anonymous.ki.wScan, 32);
@@ -452,9 +497,11 @@ mod tests {
     fn multiline_packets_keep_line_feeds_without_enter_or_tab() {
         let input = "1. 초안\r\n2. 검토\n\n마감\t내일";
         assert_eq!(typing_text(input, false), "1. 초안 2. 검토  마감 내일");
-        let events = unicode_events(input, true);
+        let events = unicode_events(&typing_text(input, true));
         let units: Vec<_> = events
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| unsafe {
                 let key = pair[0].Anonymous.ki;
                 assert_eq!(key.wVk, 0);
@@ -469,6 +516,68 @@ mod tests {
         assert_eq!(
             String::from_utf16(&units).unwrap(),
             "1. 초안\n2. 검토\n\n마감 내일"
+        );
+    }
+
+    #[test]
+    fn long_batches_preserve_utf16_pairs_and_normalize_crlf_once() {
+        let raw = format!(
+            "{}🌙\r\n{}",
+            "한".repeat(BATCH_CHARS - 1),
+            "가".repeat(4000)
+        );
+        let mut written = String::new();
+        let mut calls = 0;
+        send_batches(
+            &typing_text(&raw, true),
+            || Ok(()),
+            |events| {
+                calls += 1;
+                let units: Vec<_> = events
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| unsafe { pair[0].Anonymous.ki.wScan })
+                    .collect();
+                let batch = String::from_utf16(&units).unwrap();
+                assert!(batch.chars().count() <= BATCH_CHARS);
+                written.push_str(&batch);
+                events.len() as u32
+            },
+        )
+        .unwrap();
+        assert!(calls > 1);
+        assert_eq!(written, raw.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn changed_target_or_short_write_stops_the_batch() {
+        let text = "A".repeat(BATCH_CHARS * 3);
+        let mut checks = 0;
+        let mut sends = 0;
+        let result = send_batches(
+            &text,
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    Err(CHANGED)
+                }
+            },
+            |events| {
+                sends += 1;
+                events.len() as u32
+            },
+        );
+        assert_eq!(result, Err(PARTIAL));
+        assert_eq!(sends, 1);
+        assert_eq!(send_batches(&text, || Ok(()), |_| 1), Err(PARTIAL));
+        assert_eq!(send_batches(&text, || Ok(()), |_| 0), Err(REJECTED));
+        assert_eq!(send_batches(&text, || Err(HELD), |_| panic!()), Err(HELD));
+        assert_eq!(
+            send_batches(&text, || Err(CHANGED), |_| panic!()),
+            Err(CHANGED)
         );
     }
 }
