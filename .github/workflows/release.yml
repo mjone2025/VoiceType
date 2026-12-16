@@ -77,9 +77,18 @@ jobs:
           if ($app.DisplayVersion -ne $env:VERSION -or $app.DisplayName -ne 'VoiceType' -or $app.Publisher -ne 'mjone2025') {
             throw 'Check the installed package name, publisher and version'
           }
-          if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash 'src-tauri/target/release/voicetype.exe').Hash) {
-            throw 'Installed executable differs from the packaged build'
+          # Tauri stamps the first bundle marker for NSIS, then restores the build output.
+          $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          const fs = require('node:fs')
+          const expected = fs.readFileSync('src-tauri/target/release/voicetype.exe')
+          const offset = expected.indexOf('__TAURI_BUNDLE_TYPE_VAR_UNK')
+          if (offset < 0) throw new Error('Missing Tauri bundle marker')
+          expected.write('__TAURI_BUNDLE_TYPE_VAR_NSS', offset, 'ascii')
+          if (!expected.equals(fs.readFileSync(process.argv[2]))) {
+            throw new Error('Installed executable differs from the NSIS build')
           }
+          '@ | node - $installed
           $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName).Hash.ToLowerInvariant()
           "sha256=$sha" >> $env:GITHUB_OUTPUT
           "Verified $($app.DisplayName) $($app.DisplayVersion) by $($app.Publisher) / $sha" >> $env:GITHUB_STEP_SUMMARY
