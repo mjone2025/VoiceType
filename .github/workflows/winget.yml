@@ -38,9 +38,13 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $env:PATH += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          if (!(Get-Command winget -ErrorAction SilentlyContinue) -and (Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller)) {
+            Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+          }
           if (!(Get-Command winget -ErrorAction SilentlyContinue) -or [version]((winget --version).TrimStart('v')) -lt [version]'1.28') {
             Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Repository PSGallery -Force
-            Repair-WinGetPackageManager -AllUsers -Latest
+            Repair-WinGetPackageManager -Latest
           }
           winget --version
           winget validate --manifest ./packaging/winget --disable-interactivity
