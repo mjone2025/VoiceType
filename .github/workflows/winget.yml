@@ -49,7 +49,24 @@ jobs:
           winget --version
           winget validate --manifest ./packaging/winget --disable-interactivity
           winget settings --enable LocalManifestFiles
-          winget install --manifest ./packaging/winget --silent --disable-interactivity
+      - name: Test silent installation and registration
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $install = Start-Process -FilePath winget.exe -WindowStyle Hidden -PassThru -ArgumentList @(
+            'install', '--manifest', './packaging/winget', '--silent', '--disable-interactivity'
+          ) -RedirectStandardOutput "$env:RUNNER_TEMP/winget.out" -RedirectStandardError "$env:RUNNER_TEMP/winget.err"
+          if (!$install.WaitForExit(60000)) {
+            Get-Process | Where-Object { $_.ProcessName -match 'winget|voicetype|smartscreen|installer' -or $_.MainWindowTitle } |
+              Select-Object ProcessName,MainWindowTitle | Format-Table
+            $logs = "$env:LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir"
+            Get-ChildItem $logs -Filter 'WinGet-*.log' -ErrorAction SilentlyContinue |
+              Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Get-Content -Tail 40 |
+              Select-String 'Executing installer|Installer args|Installer failed|ShellExecute|Starting package install'
+            if (!$install.WaitForExit(120000)) { throw 'WinGet install timed out' }
+          }
+          Get-Content "$env:RUNNER_TEMP/winget.out", "$env:RUNNER_TEMP/winget.err"
+          if ($install.ExitCode -ne 0) { throw "WinGet exit code $($install.ExitCode)" }
           $app = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\VoiceType'
           $v = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $exe = Join-Path $app.InstallLocation.Trim('"') 'voicetype.exe'
