@@ -7,6 +7,7 @@ mod platform;
 mod startup;
 mod super_key;
 mod update;
+mod usage;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -404,6 +405,7 @@ async fn record(
     let mut mic = audio::start(&cfg.mic)?;
     let mut audible = false;
     let mut meter = Instant::now();
+    let mut usage_tick = Instant::now();
     loop {
         if mic.failed.load(Ordering::Acquire) {
             return Err(MIC);
@@ -418,6 +420,10 @@ async fn record(
                 if meter.elapsed()>=Duration::from_millis(65){
                     let _=app.emit_to("overlay","meter",((peak as f32)/6000.).min(1.));
                     meter=Instant::now();
+                }
+                if usage_tick.elapsed() >= Duration::from_secs(1) {
+                    let _ = app.emit_to("main", "usage-changed", ());
+                    usage_tick = Instant::now();
                 }
                 tx.try_send(pcm).map_err(|_|"네트워크가 느려 전사를 중단했습니다.")?;
             },
@@ -448,10 +454,11 @@ async fn dictate(
     let (tx, rx) = mpsc::channel(1000);
     let capture = action.clone();
     let mut cancelled = action.clone();
+    let usage = app.state::<usage::Meter>();
     let work = async {
         let (_, mut text) = tokio::try_join!(
             record(app, &cfg, capture, tx),
-            openai::live(&key, &cfg.language, rx, |delta| {
+            openai::live(&key, &cfg.language, rx, &usage, |delta| {
                 if *action.borrow() == Action::Recording {
                     status(app, "live", delta)
                 }
@@ -460,7 +467,7 @@ async fn dictate(
         let mut corrected = false;
         if cfg.cleanup {
             status(app, "working", "문장교정 중");
-            if let Some(clean) = openai::cleanup(&key, &cfg, &text).await {
+            if let Some(clean) = openai::cleanup(&key, &cfg, &text, &usage).await {
                 text = clean;
                 corrected = true;
             }
@@ -544,6 +551,9 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         if escape {
             let _ = app.global_shortcut().unregister("Escape");
         }
+        // Cancelled and failed sessions can also have sent audio.
+        app.state::<usage::Meter>().lock().unwrap().flush();
+        let _ = app.emit_to("main", "usage-changed", ());
         let note = match result {
             Ok("") | Err(CANCEL) => "",
             Ok(s) | Err(s) => s,
@@ -756,6 +766,7 @@ fn main() {
             settings,
             save,
             shortcut_capture,
+            usage::usage_summary,
             update::check_update,
             update::install_update
         ])
@@ -797,6 +808,9 @@ fn main() {
                 }
             }
             app.manage(Mutex::new(s));
+            app.manage(Mutex::new(usage::Usage::load(
+                app.path().app_local_data_dir().ok(),
+            )));
             app.state::<Shared>()
                 .lock()
                 .unwrap()

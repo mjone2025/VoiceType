@@ -78,14 +78,18 @@
 
 ## 요금과 데이터 처리
 
-앱은 무료입니다. A4 한 장(300단어)을 3분간 말하면 문장교정까지 **약 70원**입니다. 교정을 끄면 전사 요금만 듭니다.
+앱은 무료입니다. A4 한 장(300단어)을 3분간 말하면 본인의 OpenAI API 크레딧이 문장교정 포함 **약 $0.052** 소모됩니다. 문장교정을 끄면 전사에 $0.051이 소모됩니다.
 
 | 기능 | 모델 | [OpenAI 표준 요금](https://developers.openai.com/api/docs/pricing) |
 | --- | --- | --- |
 | 실시간 전사 | `gpt-live-transcribe` | 분당 약 $0.017 |
 | AI 문장교정(선택) | `gpt-6-luna` | 100만 토큰당 입력 $0.10 · 출력 $0.50 |
 
-3분 전사와 문장교정(입력 1,500토큰·출력 1,000토큰)을 합친 $0.05165를 1달러당 1,340원으로 환산한 예시입니다.
+위 예시는 전사 3분과 문장교정(입력 1,500토큰·출력 1,000토큰)을 합친 $0.05165를 반올림한 금액입니다.
+
+**API 크레딧 예상 사용량**은 설정 창의 API 키 아래에서 확인할 수 있습니다. 이 PC에서 집계를 시작한 뒤 VoiceType이 전송한 음성 길이와 문장교정 응답에 포함된 토큰 수로 계산합니다. 오늘, 이번 주(월요일부터), 이번 달의 기준은 PC의 현지 시간입니다.
+
+키를 바꿔도 합계는 이어집니다. 취소 전에 전송한 음성도 포함되며, 응답을 받지 못한 문장교정은 누락될 수 있습니다. 실제 사용액은 [OpenAI 사용량](https://platform.openai.com/usage)에서, 잔액은 [결제 설정](https://platform.openai.com/settings/organization/billing/)에서 확인하세요.
 
 - **음성은 OpenAI로 전송됩니다.** 개인정보나 비밀번호는 말하지 마세요.
 - **VoiceType은 음성과 전사 기록을 저장하지 않습니다.** 문장교정을 켜면 전사문과 교정 지침을 `store: false`로 전송합니다. [OpenAI의 데이터 보관 정책](https://developers.openai.com/api/docs/guides/your-data)이 별도로 적용됩니다.
@@ -97,6 +101,7 @@
 - **문장교정**에는 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)를 사용합니다.
 - **API 키**는 Windows 자격 증명 관리자의 `VoiceType/OpenAI/v1`에 저장됩니다.
 - **기기 설정과 추가 요청 문구**는 `%APPDATA%\app.voicetype.desktop\settings.json`에 평문으로 저장됩니다.
+- **사용량**은 `%LOCALAPPDATA%\app.voicetype.desktop\usage.json`에 기간별 시작일, 음성 데이터 크기, 문장교정 예상액만 저장합니다.
 
 </details>
 

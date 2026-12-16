@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { UpdateDialog } from "./UpdateDialog";
+import { UsageSummary } from "./UsageSummary";
 import {
   AudioLines,
   Check,
@@ -535,16 +536,14 @@ function Settings() {
               <span>
                 <strong>OpenAI로 음성을 전송하고 받아쓰기 사용</strong>
                 <p>
-                  <span title="1달러 1,340원 기준 예시입니다. 실제 요금은 전사 시간, 문장교정 사용량과 환율에 따라 달라집니다.">
-                    API 비용 예시 · A4 한 장(300단어)을 3분간 말하면 문장교정
-                    포함 약 70원
-                  </span>
+                  A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
                   <br />
                   개인정보나 비밀번호는 말하지 마세요. 앱은 음성과 전사문을
                   저장하지 않습니다.
                 </p>
               </span>
             </label>
+            <UsageSummary />
           </section>
           <section className="card">
             <ShortcutPicker
