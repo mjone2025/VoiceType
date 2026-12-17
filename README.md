@@ -92,3 +92,5 @@
 </details>
 
 [API 키 발급과 크레딧 신청](docs/openai.md) · [사용 가이드](docs/guide.md) · [직접 빌드하기](docs/build.md) · [MIT 라이선스](LICENSE)
+
+VoiceType은 주식회사 엠제이원컴퍼니가 개발·배포합니다.
