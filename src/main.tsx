@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Conversation, languages } from "./Conversation";
 import { Overlay } from "./Overlay";
 import { keyLabels, ShortcutPicker } from "./ShortcutPicker";
 import { UpdateDialog } from "./UpdateDialog";
@@ -11,6 +13,7 @@ import {
   ChevronDown,
   Globe2,
   KeyRound,
+  Languages,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -29,6 +32,8 @@ type Config = {
   englishMedicalTerms: boolean;
   enabled: boolean;
   prompt: string;
+  translateShortcut: string;
+  translateLanguage: string;
 };
 type Loaded = {
   version: string;
@@ -91,6 +96,15 @@ function Settings() {
       })
       .catch(() => warn("설정을 불러오지 못했습니다. 앱을 다시 시작하세요."));
   }, []);
+  useEffect(() => {
+    // The other person's language can also be changed in the conversation window.
+    const changed = listen<{ language: string }>("translation-changed", (e) => {
+      const translateLanguage = e.payload.language;
+      load((old) => old && { ...old, cfg: { ...old.cfg, translateLanguage } });
+      change((old) => old && { ...old, translateLanguage });
+    });
+    return () => void changed.then((off) => off());
+  }, []);
   if (!cfg || !initial)
     return <main role="status">{error || "설정을 불러오는 중…"}</main>;
   const update = (patch: Partial<Config>) => {
@@ -127,6 +141,8 @@ function Settings() {
   const missing = cfg.mic && !initial.devices.includes(cfg.mic);
   const displayedShortcut = cfg.shortcut;
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
+  const translateChanged =
+    cfg.translateShortcut !== initial.cfg.translateShortcut;
   const winKey = displayedShortcut.startsWith("Super");
   return (
     <form onSubmit={submit}>
@@ -241,6 +257,7 @@ function Settings() {
           <section className="card">
             <ShortcutPicker
               value={cfg.shortcut}
+              other={cfg.translateShortcut}
               onChange={(shortcut) => update({ shortcut })}
             />
             {[
@@ -350,6 +367,66 @@ function Settings() {
               </>
             )}
           </section>
+          <section className="card translate-card">
+            <ShortcutPicker
+              id="translate-shortcut"
+              label="대화 번역 단축키"
+              placeholder="사용 안 함"
+              plain
+              value={cfg.translateShortcut}
+              other={cfg.shortcut}
+              onChange={(translateShortcut) => update({ translateShortcut })}
+            />
+            <div className="row">
+              <label htmlFor="translate-language">
+                <Languages />
+                상대 언어
+              </label>
+              <div className="select">
+                <select
+                  id="translate-language"
+                  value={cfg.translateLanguage}
+                  onChange={(e) =>
+                    update({ translateLanguage: e.target.value })
+                  }
+                >
+                  {Object.entries(languages).map(([code, { label }]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </div>
+            </div>
+            <p>
+              번역 단축키를 누르고 말한 뒤 다시 누르면 원문과 번역을 큰 창에
+              보여 줍니다. 한국어는 상대 언어로, 그 밖의 말은 한국어로
+              옮깁니다.
+              <br />
+              입력칸에는 아무것도 입력하지 않고 대화는 저장하지 않습니다. 전사
+              요금에 번역 요금이 조금 더해집니다.
+              {cfg.translateShortcut && !cfg.enabled && (
+                <>
+                  <br />
+                  <span className="error">
+                    받아쓰기를 켜야 대화 번역도 작동합니다.
+                  </span>
+                </>
+              )}
+            </p>
+            {cfg.translateShortcut && (
+              <p>
+                <button
+                  type="button"
+                  className="shortcut-clear"
+                  onClick={() => update({ translateShortcut: "" })}
+                >
+                  대화 번역 사용 안 함
+                </button>
+              </p>
+            )}
+          </section>
           <section className="card">
             <label className="consent startup">
               <input
@@ -391,6 +468,12 @@ function Settings() {
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
+            ) : translateChanged ? (
+              cfg.translateShortcut ? (
+                "설정 저장을 누르면 대화 번역 단축키가 적용됩니다."
+              ) : (
+                "설정 저장을 누르면 대화 번역을 끕니다."
+              )
             ) : startupChanged ? (
               autostart
                 ? "저장하면 다음 로그인부터 VoiceType이 자동으로 실행됩니다."
@@ -427,6 +510,13 @@ function Settings() {
     </form>
   );
 }
+const view = getCurrentWindow().label;
 createRoot(document.getElementById("root")!).render(
-  getCurrentWindow().label === "overlay" ? <Overlay /> : <Settings />,
+  view === "overlay" ? (
+    <Overlay />
+  ) : view === "conversation" ? (
+    <Conversation />
+  ) : (
+    <Settings />
+  ),
 );

@@ -35,6 +35,19 @@
         "skipTaskbar": true,
         "resizable": false,
         "shadow": false
+      },
+      {
+        "label": "conversation",
+        "create": false,
+        "title": "VoiceType 대화 번역",
+        "visible": false,
+        "width": 920,
+        "height": 680,
+        "minWidth": 480,
+        "minHeight": 380,
+        "center": true,
+        "alwaysOnTop": true,
+        "focus": false
       }
     ],
     "security": {

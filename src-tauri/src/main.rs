@@ -7,11 +7,12 @@ mod platform;
 mod settings;
 mod startup;
 mod super_key;
+mod translate;
 mod update;
 mod usage;
 
 use serde_json::{json, Value};
-use settings::{valid_shortcut, Mode, Settings};
+use settings::{valid_shortcut, valid_translate_shortcut, Mode, Settings};
 use std::{
     fs,
     path::PathBuf,
@@ -26,7 +27,7 @@ use tauri::{
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager,
 };
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::{
     sync::{mpsc, watch},
     time::{sleep, Instant},
@@ -40,6 +41,14 @@ enum Action {
     Cancel,
 }
 
+// What a session does with the speech: type it, or show it with a translation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Job {
+    #[default]
+    Dictate,
+    Translate,
+}
+
 // A shortcut press made after the editor lost focus. It asks for the transcript
 // in the window that was in front at that moment, never in a later one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +59,7 @@ struct Ask {
 }
 
 struct Session {
+    job: Job,
     action: watch::Sender<Action>,
     down: bool,
     // The editor lost focus, so the transcript will be kept instead of typed.
@@ -63,6 +73,7 @@ impl Session {
         let (action, rx) = watch::channel(Action::Recording);
         (
             Self {
+                job: Job::Dictate,
                 action,
                 down: true,
                 lost: false,
@@ -259,6 +270,11 @@ fn path(app: &AppHandle) -> Result<PathBuf> {
 }
 const CONFLICT: &str = "다른 앱이나 Windows가 사용 중인 단축키입니다. 다른 조합을 선택하세요.";
 const SAVE: &str = "설정 파일을 저장하지 못했습니다.";
+const TRANSLATE_KEY: &str =
+    "번역 단축키로 쓸 수 없는 키입니다. Ctrl 또는 Alt 조합이나 F1~F24 키를 지정하세요.";
+const TRANSLATE_SAME: &str = "번역 단축키는 받아쓰기 단축키와 다른 키로 지정하세요.";
+const TRANSLATE_CONFLICT: &str =
+    "번역 단축키를 다른 앱이나 Windows가 사용 중입니다. 다른 조합을 선택하세요.";
 const KEY: &str = "먼저 OpenAI API 키를 입력하세요.";
 
 #[tauri::command]
@@ -292,6 +308,14 @@ fn save(
     }
     if !cfg.shortcut.is_empty() && !valid_shortcut(&cfg.shortcut) {
         return Err("지원하지 않는 단축키입니다. 다른 키를 눌러 주세요.");
+    }
+    if !cfg.translate_shortcut.is_empty() {
+        if !valid_translate_shortcut(&cfg.translate_shortcut) {
+            return Err(TRANSLATE_KEY);
+        }
+        if cfg.translate_shortcut == cfg.shortcut {
+            return Err(TRANSLATE_SAME);
+        }
     }
     if !cfg.valid() {
         return Err("설정값을 확인하세요.");
@@ -347,6 +371,18 @@ fn save(
             .register(cfg.shortcut.as_str())
             .map_err(|_| CONFLICT)?;
     }
+    // The translation shortcut is registered only while dictation is enabled:
+    // that switch is the consent to send speech to OpenAI.
+    let translated = s.cfg.enabled && !s.cfg.translate_shortcut.is_empty();
+    let translate = cfg.enabled && !cfg.translate_shortcut.is_empty();
+    let translate_changed = s.cfg.translate_shortcut != cfg.translate_shortcut;
+    let register_translate = translate && (!translated || translate_changed);
+    if register_translate && hotkeys.register(cfg.translate_shortcut.as_str()).is_err() {
+        if register {
+            let _ = hotkeys.unregister(cfg.shortcut.as_str());
+        }
+        return Err(TRANSLATE_CONFLICT);
+    }
     let update = startup::save_with(app_name, autostart, || {
         fs::write(&tmp, serde_json::to_vec(&cfg).map_err(|_| SAVE)?).map_err(|_| SAVE)?;
         if let Some(value) = &key {
@@ -366,7 +402,13 @@ fn save(
         if register {
             let _ = hotkeys.unregister(cfg.shortcut.as_str());
         }
+        if register_translate {
+            let _ = hotkeys.unregister(cfg.translate_shortcut.as_str());
+        }
         return Err(err);
+    }
+    if translated && (!translate || translate_changed) {
+        let _ = hotkeys.unregister(s.cfg.translate_shortcut.as_str());
     }
     if s.cfg.enabled
         && !super_key::is_super(&s.cfg.shortcut)
@@ -385,6 +427,51 @@ fn save(
     s.capturing = false;
     s.refresh_monitor(&app);
     s.warning.clear();
+    if translate {
+        // Have the window ready before the first press.
+        conversation(&app, false);
+    }
+    announce(&app, &s.cfg);
+    Ok(())
+}
+
+// The conversation window asks which shortcut and language are in use.
+#[tauri::command]
+fn translation(state: tauri::State<'_, Shared>) -> Value {
+    let s = state.lock().unwrap();
+    json!({
+        "shortcut": if s.cfg.enabled { s.cfg.translate_shortcut.as_str() } else { "" },
+        "language": s.cfg.translate_language,
+    })
+}
+
+// Change the other person's language from the conversation window. Only this
+// one value is written, so nothing else in the saved settings can change.
+#[tauri::command]
+fn translate_language(app: AppHandle, language: String) -> Result<()> {
+    if !translate::supports(&language) {
+        return Err("지원하지 않는 언어입니다.");
+    }
+    let file = path(&app)?;
+    let state = app.state::<Shared>();
+    let mut s = state.lock().unwrap();
+    if s.updating {
+        return Err("업데이트 중에는 바꿀 수 없습니다.");
+    }
+    if s.active.is_some() {
+        return Err("말하기를 마친 뒤 바꾸세요.");
+    }
+    let mut saved: Value = fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(Value::is_object)
+        .ok_or(SAVE)?;
+    saved["translateLanguage"] = json!(language);
+    let tmp = file.with_extension("tmp");
+    fs::write(&tmp, serde_json::to_vec(&saved).map_err(|_| SAVE)?).map_err(|_| SAVE)?;
+    fs::rename(&tmp, file).map_err(|_| SAVE)?;
+    s.cfg.translate_language = language;
+    announce(&app, &s.cfg);
     Ok(())
 }
 
@@ -411,8 +498,54 @@ fn overlay(app: &AppHandle) {
         platform::overlay_visible(&w, true);
     }
 }
+// The window that shows a session: the small overlay for dictation, the
+// conversation window for translation.
+const OVERLAY: &str = "overlay";
+const TALK: &str = "conversation";
+fn say(app: &AppHandle, window: &str, phase: &str, text: &str) {
+    let _ = app.emit_to(window, "status", json!({"phase":phase,"text":text}));
+}
 fn status(app: &AppHandle, phase: &str, text: &str) {
-    let _ = app.emit_to("overlay", "status", json!({"phase":phase,"text":text}));
+    say(app, OVERLAY, phase, text);
+}
+// Build the conversation window if it is missing and, with `show`, bring it to
+// the front without taking the keyboard focus. Building a window on the main
+// thread can deadlock on Windows, so that happens on a thread of its own.
+fn conversation(app: &AppHandle, show: bool) {
+    let reveal = |w: &tauri::WebviewWindow| {
+        if w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+        }
+        platform::overlay_visible(w, true);
+    };
+    if let Some(w) = app.get_webview_window(TALK) {
+        if show {
+            reveal(&w);
+        }
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let config = app.config().app.windows.iter().find(|w| w.label == TALK);
+        let built = config.and_then(|config| {
+            tauri::WebviewWindowBuilder::from_config(&app, config)
+                .and_then(|builder| builder.build())
+                .ok()
+        });
+        if let (Some(w), true) = (built, show) {
+            reveal(&w);
+        }
+    });
+}
+// Tell both windows which shortcut and language the translation uses now.
+fn announce(app: &AppHandle, cfg: &Settings) {
+    let translation = json!({
+        "shortcut": if cfg.enabled { cfg.translate_shortcut.as_str() } else { "" },
+        "language": cfg.translate_language,
+    });
+    for window in ["main", TALK] {
+        let _ = app.emit_to(window, "translation-changed", &translation);
+    }
 }
 const CANCEL: &str = platform::CANCELLED;
 // Shown beside a countdown, so these do not repeat how long the words are kept.
@@ -433,6 +566,7 @@ const MIC_GAP: Duration = Duration::from_secs(2);
 const MIC: &str = "마이크 입력이 끊겼습니다.";
 async fn record(
     app: &AppHandle,
+    window: &str,
     cfg: &Settings,
     mut action: watch::Receiver<Action>,
     tx: mpsc::Sender<Vec<u8>>,
@@ -456,7 +590,7 @@ async fn record(
                 let peak=pcm.as_chunks::<2>().0.iter().map(|b|i16::from_le_bytes(*b).unsigned_abs()).max().unwrap_or(0);
                 audible|=peak>64;
                 if meter.elapsed()>=Duration::from_millis(65){
-                    let _=app.emit_to("overlay","meter",((peak as f32)/6000.).min(1.));
+                    let _=app.emit_to(window,"meter",((peak as f32)/6000.).min(1.));
                     meter=Instant::now();
                 }
                 if usage_tick.elapsed() >= Duration::from_secs(1) {
@@ -471,8 +605,9 @@ async fn record(
     if !audible {
         return Err("목소리가 들리지 않습니다. 마이크를 확인하세요.");
     }
-    status(
+    say(
         app,
+        window,
         "working",
         if lost.get() {
             LOST
@@ -504,10 +639,15 @@ async fn dictate(
     // The field that had focus when a shortcut press asked for the transcript.
     let asked = std::cell::RefCell::new(None::<(u32, Result<platform::Target>)>);
     let usage = app.state::<usage::Meter>();
+    // An empty setting lets the model detect the language.
+    let language: Vec<&str> = [cfg.language.as_str()]
+        .into_iter()
+        .filter(|code| !code.is_empty())
+        .collect();
     let work = async {
         let (_, mut text) = tokio::try_join!(
-            record(app, &cfg, capture, tx, &lost),
-            openai::live(&key, &cfg.language, rx, &usage, |delta| {
+            record(app, OVERLAY, &cfg, capture, tx, &lost),
+            openai::live(&key, &language, rx, &usage, |delta| {
                 if *action.borrow() == Action::Recording {
                     status(app, "live", delta)
                 }
@@ -597,6 +737,55 @@ async fn dictate(
     }
 }
 
+const TRANSLATING: &str = "번역 중";
+const UNTRANSLATED: &str = "번역하지 못했습니다. 네트워크를 확인하고 다시 말해 주세요.";
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+// One turn of a conversation: record, transcribe, then show the words with
+// their translation in the conversation window. Nothing is typed or stored.
+async fn converse(app: &AppHandle, cfg: Settings, action: watch::Receiver<Action>) -> Result<()> {
+    let key = platform::key()?.ok_or(KEY)?;
+    if *action.borrow() != Action::Recording {
+        return Err(CANCEL);
+    }
+    let (tx, rx) = mpsc::channel(1000);
+    let capture = action.clone();
+    let mut cancelled = action.clone();
+    let lost = std::cell::Cell::new(false);
+    let usage = app.state::<usage::Meter>();
+    let other = cfg.translate_language.as_str();
+    // Either side may speak, so both languages are expected.
+    let spoken = ["ko", other];
+    let work = async {
+        let (_, text) = tokio::try_join!(
+            record(app, TALK, &cfg, capture, tx, &lost),
+            openai::live(&key, &spoken, rx, &usage, |delta| {
+                if *action.borrow() == Action::Recording {
+                    say(app, TALK, "live", delta)
+                }
+            })
+        )?;
+        let (from, to) = translate::direction(&text, other);
+        let id = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app.emit_to(
+            TALK,
+            "turn",
+            json!({"id":id,"from":from,"to":to,"source":text}),
+        );
+        say(app, TALK, "working", TRANSLATING);
+        let translation = translate::translate(&key, from, to, other, &text, &usage)
+            .await
+            .ok_or(UNTRANSLATED)?;
+        let _ = app.emit_to(TALK, "turn", json!({"id":id,"translation":translation}));
+        Ok(())
+    };
+    tokio::select! {
+        biased;
+        _ = cancelled.wait_for(|a| *a == Action::Cancel) => Err(CANCEL),
+        result = work => result
+    }
+}
+
 // Type a kept transcript into the field that has focus at the shortcut press.
 // Bind that field first, then wait for the shortcut's own keys to be released:
 // a click elsewhere during the wait makes the insert refuse, and Esc deletes
@@ -651,9 +840,11 @@ fn type_kept(app: &AppHandle, kept: Kept, hwnd: usize) -> &'static str {
     }
 }
 
-// Show the outcome, then hide the overlay unless a newer session took it over.
-// While a transcript is kept, count down and let Esc delete it.
-fn conclude(app: &AppHandle, id: u64, mut note: &'static str) {
+// Show the outcome, then hide the overlay unless a newer dictation took it over.
+// While a transcript is kept, count down and let Esc delete it. `view` is this
+// dictation's turn at the overlay: a translation in between does not use the
+// overlay, so the countdown carries on.
+fn conclude(app: &AppHandle, id: u64, view: u64, mut note: &'static str) {
     let state = app.state::<Shared>();
     release(
         &mut state.lock().unwrap(),
@@ -664,7 +855,7 @@ fn conclude(app: &AppHandle, id: u64, mut note: &'static str) {
     loop {
         let step = {
             let mut s = state.lock().unwrap();
-            if SESSION.load(Ordering::SeqCst) != id {
+            if VIEW.load(Ordering::SeqCst) != view {
                 return;
             }
             let step = keeping(
@@ -701,15 +892,15 @@ fn conclude(app: &AppHandle, id: u64, mut note: &'static str) {
     if !note.is_empty() {
         for _ in 0..16 {
             std::thread::sleep(Duration::from_millis(250));
-            if SESSION.load(Ordering::SeqCst) != id {
+            if VIEW.load(Ordering::SeqCst) != view {
                 return;
             }
         }
     }
     let ui = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if SESSION.load(Ordering::SeqCst) == id {
-            if let Some(w) = ui.get_webview_window("overlay") {
+        if VIEW.load(Ordering::SeqCst) == view {
+            if let Some(w) = ui.get_webview_window(OVERLAY) {
                 platform::overlay_visible(&w, false);
             }
         }
@@ -732,10 +923,48 @@ async fn guard_target(target: &platform::Target) -> &'static str {
 }
 
 static SESSION: AtomicU64 = AtomicU64::new(0);
+// Counts the dictations that have shown the overlay.
+static VIEW: AtomicU64 = AtomicU64::new(0);
+const ESC_BUSY: &str = "Esc 키가 사용 중입니다. 다른 앱의 단축키를 확인하세요.";
+
+// The dictation shortcut or Esc, from a keyboard hook or a registered hotkey.
 fn handle(app: &AppHandle, esc: bool, pressed: bool) {
+    press(app, Job::Dictate, esc, pressed);
+}
+
+// A registered hotkey: Esc, the translation shortcut or the dictation shortcut.
+fn hotkey(app: &AppHandle, shortcut: &Shortcut, pressed: bool) {
+    let esc = shortcut.key == Code::Escape;
+    let translate = !esc
+        && app
+            .state::<Shared>()
+            .lock()
+            .unwrap()
+            .cfg
+            .translate_shortcut
+            .parse::<Shortcut>()
+            .is_ok_and(|own| own == *shortcut);
+    let job = if translate {
+        Job::Translate
+    } else {
+        Job::Dictate
+    };
+    press(app, job, esc, pressed);
+}
+
+// Whether a key event belongs to the session in progress. Esc always does.
+// The other shortcut does nothing until the session has ended.
+fn concerns(session: &Session, job: Job, esc: bool) -> bool {
+    esc || session.job == job
+}
+
+fn press(app: &AppHandle, job: Job, esc: bool, pressed: bool) {
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
     if let Some(session) = &mut s.active {
+        if !concerns(session, job, esc) {
+            return;
+        }
         let queued = session.again;
         session.signal(esc, pressed, platform::foreground());
         if session.again != queued {
@@ -748,16 +977,60 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     }
     // Report a registered shortcut to the picker without starting a recording.
     if s.capturing {
-        let _ = app.emit_to("main", "captured-current", &s.cfg.shortcut);
+        let current = match job {
+            Job::Dictate => &s.cfg.shortcut,
+            Job::Translate => &s.cfg.translate_shortcut,
+        };
+        let _ = app.emit_to("main", "captured-current", current);
+        return;
+    }
+    let cfg = s.cfg.clone();
+    let (mut session, rx) = Session::start();
+    session.job = job;
+    if job == Job::Translate {
+        s.active = Some(session);
+        let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+        drop(s);
+        let app = app.clone();
+        let escape = app.global_shortcut().register("Escape").is_ok();
+        conversation(&app, true);
+        say(&app, TALK, "live", "");
+        std::thread::spawn(move || {
+            let result = if !escape {
+                Err(ESC_BUSY)
+            } else if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                rt.block_on(converse(&app, cfg, rx))
+            } else {
+                Err("대화 번역을 시작할 수 없습니다.")
+            };
+            if escape {
+                let _ = app.global_shortcut().unregister("Escape");
+            }
+            app.state::<usage::Meter>().lock().unwrap().flush();
+            let _ = app.emit_to("main", "usage-changed", ());
+            release(
+                &mut app.state::<Shared>().lock().unwrap(),
+                SESSION.load(Ordering::SeqCst),
+                id,
+            );
+            // An empty note means the turn is shown, or was cancelled.
+            let note = match result {
+                Ok(()) | Err(CANCEL) => "",
+                Err(err) => err,
+            };
+            say(&app, TALK, "note", note);
+        });
         return;
     }
     let kept = s.kept.take().filter(|k| k.at.elapsed() < KEEP);
-    let cfg = s.cfg.clone();
-    let (session, rx) = Session::start();
     s.active = Some(session);
     // Under the lock, so the previous session's countdown never sees its
     // transcript taken while it still owns the overlay.
     let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    let view = VIEW.fetch_add(1, Ordering::SeqCst) + 1;
     drop(s);
     let hwnd = platform::foreground();
     let app = app.clone();
@@ -765,7 +1038,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         overlay(&app);
         std::thread::spawn(move || {
             let note = type_kept(&app, kept, hwnd);
-            conclude(&app, id, note);
+            conclude(&app, id, view, note);
         });
         return;
     }
@@ -774,7 +1047,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     status(&app, "live", "");
     std::thread::spawn(move || {
         let result = if !escape {
-            Err("Esc 키가 사용 중입니다. 다른 앱의 단축키를 확인하세요.")
+            Err(ESC_BUSY)
         } else if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -802,7 +1075,7 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         if let Some((kept, hwnd)) = asked {
             note = type_kept(&app, kept, hwnd);
         }
-        conclude(&app, id, note);
+        conclude(&app, id, view, note);
     });
 }
 
@@ -817,11 +1090,7 @@ fn main() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    handle(
-                        app,
-                        shortcut.key == Code::Escape,
-                        event.state == ShortcutState::Pressed,
-                    )
+                    hotkey(app, shortcut, event.state == ShortcutState::Pressed)
                 })
                 .build(),
         )
@@ -829,6 +1098,8 @@ fn main() {
             settings,
             save,
             shortcut_capture,
+            translation,
+            translate_language,
             usage::usage_summary,
             update::check_update,
             update::install_update
@@ -870,6 +1141,19 @@ fn main() {
                     s.warning = e.into();
                 }
             }
+            if s.cfg.enabled
+                && !s.cfg.translate_shortcut.is_empty()
+                && app
+                    .global_shortcut()
+                    .register(s.cfg.translate_shortcut.as_str())
+                    .is_err()
+            {
+                // Dictation still works. The settings window shows what happened.
+                s.cfg.translate_shortcut.clear();
+                s.warning = TRANSLATE_CONFLICT.into();
+            }
+            // The conversation window is built on first use.
+            let talks = !s.cfg.translate_shortcut.is_empty();
             app.manage(Mutex::new(s));
             app.manage(Mutex::new(usage::Usage::load(
                 app.path().app_local_data_dir().ok(),
@@ -882,6 +1166,9 @@ fn main() {
             let login = startup::is_login(std::env::args_os());
             // The main webview may request settings while the other window is being built.
             for config in app.config().app.windows.iter().rev() {
+                if config.label == TALK && !talks {
+                    continue;
+                }
                 let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
                 if config.label == "main" {
                     builder = builder.title(&title).visible(!login).focused(!login);
@@ -889,14 +1176,16 @@ fn main() {
                 builder.build()?;
             }
             let open = MenuItem::with_id(app, "settings", "VoiceType 설정", true, None::<&str>)?;
+            let talk = MenuItem::with_id(app, TALK, "대화 번역 창 열기", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "종료", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &talk, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip(title)
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "settings" => show_settings(app),
+                    TALK => conversation(app, true),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -920,6 +1209,18 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                // A closed conversation is forgotten, and a turn still being
+                // spoken is cancelled so the microphone never runs unseen.
+                if window.label() == TALK {
+                    if let Some(state) = window.try_state::<Shared>() {
+                        if let Some(session) = &state.lock().unwrap().active {
+                            if session.job == Job::Translate {
+                                let _ = session.action.send(Action::Cancel);
+                            }
+                        }
+                    }
+                    let _ = window.app_handle().emit_to(TALK, "clear", ());
+                }
             }
         })
         .run(tauri::generate_context!())
@@ -942,6 +1243,8 @@ mod tests {
         let mut expected = old;
         expected["englishDevTerms"] = json!(true);
         expected["englishMedicalTerms"] = json!(false);
+        expected["translateShortcut"] = json!("");
+        expected["translateLanguage"] = json!("en");
         assert_eq!(serde_json::to_value(state.cfg).unwrap(), expected);
     }
 
@@ -1169,6 +1472,27 @@ mod tests {
         let mut state = lost(true, None);
         assert!(take_asked(&mut state, 1, 1).is_none());
         assert!(state.active.is_none());
+    }
+    #[test]
+    fn the_other_shortcut_waits_until_a_session_has_ended() {
+        let (mut dictation, typed) = Session::start();
+        assert_eq!(dictation.job, Job::Dictate);
+        let (mut talk, heard) = Session::start();
+        talk.job = Job::Translate;
+        // Esc always reaches the session in progress.
+        assert!(concerns(&dictation, Job::Translate, true));
+        assert!(concerns(&talk, Job::Dictate, true));
+        // Its own shortcut ends the recording. The other one is ignored, so a
+        // conversation turn can never be typed and a dictation never shown.
+        assert!(concerns(&dictation, Job::Dictate, false));
+        assert!(!concerns(&dictation, Job::Translate, false));
+        assert!(concerns(&talk, Job::Translate, false));
+        assert!(!concerns(&talk, Job::Dictate, false));
+        for (session, rx) in [(&mut dictation, &typed), (&mut talk, &heard)] {
+            session.signal(false, false, 0);
+            session.signal(false, true, 0);
+            assert_eq!(*rx.borrow(), Action::Finish);
+        }
     }
     #[test]
     fn only_a_transcript_that_reached_no_field_is_kept() {

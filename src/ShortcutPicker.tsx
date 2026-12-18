@@ -26,12 +26,28 @@ export const symbols: Record<string, string> = {
 export const keyLabels = (value: string) =>
   value.split("+").map((k) => symbols[k] ?? k);
 
+const TAKEN = "다른 기능에 지정한 단축키입니다. 다른 키를 눌러 주세요.";
+const PLAIN =
+  "이 키는 받아쓰기 단축키로만 쓸 수 있습니다. Ctrl 또는 Alt 조합이나 F1~F24 키를 눌러 주세요.";
+
+// `plain` accepts only ordinary hotkeys: no Ctrl + Shift alone, Windows key or
+// menu key. `other` is the shortcut of the other function, which cannot be reused.
 export function ShortcutPicker({
   value,
   onChange,
+  id = "shortcut",
+  label = "단축키",
+  placeholder = "예) Ctrl + Shift",
+  plain = false,
+  other = "",
 }: {
   value: string;
   onChange: (value: string) => void;
+  id?: string;
+  label?: string;
+  placeholder?: string;
+  plain?: boolean;
+  other?: string;
 }) {
   const [listening, setListening] = useState(false);
   const [hint, setHint] = useState("");
@@ -40,6 +56,24 @@ export function ShortcutPicker({
   const rightCtrl = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   const help = "사용할 키나 키 조합을 누르세요. Esc로 취소합니다.";
+  const special = (name: string) =>
+    name === "Ctrl+Shift" || name === "ContextMenu" || name.startsWith("Super");
+  // Returns false and explains why when this picker cannot take the shortcut.
+  function accept(next: string) {
+    if (plain && special(next)) {
+      setHint(PLAIN);
+      setPreview("");
+      return false;
+    }
+    if (other && next === other) {
+      setHint(TAKEN);
+      setPreview("");
+      return false;
+    }
+    onChange(next);
+    setListening(false);
+    return true;
+  }
 
   function startCapture() {
     if (listening) return;
@@ -57,10 +91,7 @@ export function ShortcutPicker({
     }
     let active = true;
     const subscription = listen<string>("captured-current", (e) => {
-      if (active) {
-        onChange(e.payload);
-        setListening(false);
-      }
+      if (active) accept(e.payload);
     });
     void invoke("shortcut_capture", { enabled: true });
     return () => {
@@ -68,7 +99,8 @@ export function ShortcutPicker({
       void invoke("shortcut_capture", { enabled: false });
       void subscription.then((off) => off());
     };
-  }, [listening, onChange]);
+    // `accept` reads these props, so capture restarts when they change.
+  }, [listening, onChange, plain, other]);
 
   function capture(e: KeyboardEvent<HTMLInputElement>) {
     if (!listening || e.code === "Tab") return;
@@ -94,8 +126,7 @@ export function ShortcutPicker({
         setHint("메뉴 키는 다른 키와 조합하지 않고 단독으로 눌러 주세요.");
         return;
       }
-      onChange("ContextMenu");
-      setListening(false);
+      accept("ContextMenu");
       return;
     }
     if (e.code === "MetaLeft" || e.code === "MetaRight") {
@@ -145,25 +176,24 @@ export function ShortcutPicker({
       setHint(`${detected} 키는 사용할 수 없습니다. 다른 조합을 눌러 주세요.`);
       return;
     }
-    onChange(next);
-    setListening(false);
+    accept(next);
   }
 
   return (
     <div className="row shortcut-row">
-      <label htmlFor="shortcut">
+      <label htmlFor={id}>
         <Keyboard />
-        단축키
+        {label}
       </label>
       <div className="shortcut-controls">
         <input
           ref={field}
-          id="shortcut"
+          id={id}
           className="shortcut-input"
           readOnly
-          placeholder={listening ? "키를 누르세요" : "예) Ctrl + Shift"}
+          placeholder={listening ? "키를 누르세요" : placeholder}
           value={listening ? preview : keyLabels(value).join(" + ")}
-          aria-describedby={listening ? "shortcut-help" : undefined}
+          aria-describedby={listening ? id + "-help" : undefined}
           onFocus={startCapture}
           onKeyDown={capture}
           onContextMenu={(e) => e.preventDefault()}
@@ -173,8 +203,7 @@ export function ShortcutPicker({
               listening &&
               (e.code === "MetaLeft" || e.code === "MetaRight")
             ) {
-              onChange(e.code === "MetaLeft" ? "SuperLeft" : "SuperRight");
-              setListening(false);
+              accept(e.code === "MetaLeft" ? "SuperLeft" : "SuperRight");
               return;
             }
             if (
@@ -184,12 +213,10 @@ export function ShortcutPicker({
               !e.altKey &&
               !e.shiftKey
             ) {
-              if (ctrlShift.current) {
-                onChange("Ctrl+Shift");
-                setListening(false);
-              }
+              const pair = ctrlShift.current;
               ctrlShift.current = false;
               setPreview("");
+              if (pair) accept("Ctrl+Shift");
             }
           }}
           onBlur={() => setListening(false)}
@@ -217,7 +244,7 @@ export function ShortcutPicker({
         </button>
       </div>
       {listening && (
-        <p className={hint ? "error" : ""} id="shortcut-help" role="status">
+        <p className={hint ? "error" : ""} id={id + "-help"} role="status">
           {hint || help}
         </p>
       )}
