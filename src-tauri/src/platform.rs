@@ -110,6 +110,13 @@ pub struct Target {
 const BLOCKED: &str =
     "입력할 곳을 클릭하세요. 암호란이나 입력이 가능한지 확인할 수 없는 곳에서는 사용할 수 없습니다.";
 pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
+pub const HELD: &str = "Ctrl, Shift, Alt 또는 Windows 키를 누르고 있어 입력하지 못했습니다.";
+pub const EMPTY: &str = "입력할 내용이 없습니다.";
+// Part of the text is already in the field, so it must not be typed again.
+pub const PARTIAL: &str = "입력 도중 멈춰 나머지를 입력하지 않았습니다. 입력된 내용을 확인하세요.";
+const REJECTED: &str = "이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.";
+// Some applications drop characters from one very large burst of key events.
+const BURST: usize = 256;
 
 fn needs_native_caret(kind: UIA_CONTROLTYPE_ID) -> Result<bool> {
     if [
@@ -235,14 +242,18 @@ impl Target {
     }
     fn check_insert(&self) -> Result<()> {
         self.check()?;
-        if modifiers_down() || foreground() != self.hwnd {
+        if foreground() != self.hwnd {
             return Err(CHANGED);
+        }
+        // A held modifier would turn the typed characters into shortcuts.
+        if modifiers_down() {
+            return Err(HELD);
         }
         Ok(())
     }
     pub fn insert(&self, text: &str, corrected: bool) -> Result<()> {
         if text.is_empty() {
-            return Err("입력할 내용이 없습니다.");
+            return Err(EMPTY);
         }
         // A caret proves where to type, not how a custom control handles newlines.
         let multiline = self.caret_owner.is_none() && corrected && text.contains(['\n', '\r']);
@@ -260,20 +271,49 @@ impl Target {
                 }
             }
         }
-        let events = unicode_events(text, native_lines);
-        self.check_insert()?;
-        let sent = unsafe {
-            SendInput(
-                events.len() as u32,
-                events.as_ptr(),
-                size_of::<INPUT>() as i32,
-            )
-        };
-        if sent != events.len() as u32 {
-            return Err("이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.");
-        }
-        Ok(())
+        send_bursts(
+            &typing_text(text, native_lines),
+            native_lines,
+            || self.check_insert(),
+            |events| unsafe {
+                SendInput(
+                    events.len() as u32,
+                    events.as_ptr(),
+                    size_of::<INPUT>() as i32,
+                )
+            },
+        )
     }
+}
+
+// Type in bursts and confirm before each one that the same field still has
+// focus. Only a failure before the first key event keeps its own reason: the
+// caller may then offer the text again. Afterwards the field holds part of it.
+fn send_bursts(
+    text: &str,
+    keep_lines: bool,
+    mut check: impl FnMut() -> Result<()>,
+    mut send: impl FnMut(&[INPUT]) -> u32,
+) -> Result<()> {
+    for (index, part) in bursts(text, BURST).enumerate() {
+        if index > 0 {
+            // Let the application drain its queue.
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        if let Err(reason) = check() {
+            return Err(if index == 0 { reason } else { PARTIAL });
+        }
+        let events = unicode_events(part, keep_lines);
+        let sent = send(&events);
+        if sent != events.len() as u32 {
+            return Err(if index > 0 || sent > 0 {
+                PARTIAL
+            } else {
+                REJECTED
+            });
+        }
+    }
+    Ok(())
 }
 // Chromium can expose the placeholder <br> of an empty chat editor as one LF.
 // Do not trim other whitespace or replace a draft containing multiple breaks.
@@ -324,6 +364,18 @@ fn typing_text(text: &str, keep_lines: bool) -> String {
     text.replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace(|c: char| c.is_control() && !(keep_lines && c == '\n'), " ")
+}
+// Split on characters, so a surrogate pair is never divided between two bursts.
+fn bursts(mut text: &str, size: usize) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let end = text.char_indices().nth(size).map_or(text.len(), |(i, _)| i);
+        let (part, rest) = text.split_at(end);
+        text = rest;
+        Some(part)
+    })
 }
 // Native multiline edits accept LF as text. Never send Enter, Tab or clipboard shortcuts.
 fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
@@ -446,6 +498,108 @@ mod tests {
         }
     }
     #[test]
+    fn long_text_is_typed_in_bursts_without_splitting_characters() {
+        assert_eq!(bursts("", BURST).count(), 0);
+        assert_eq!(bursts("짧은 글", BURST).collect::<Vec<_>>(), ["짧은 글"]);
+        let text = "가🌙\n".repeat(1000);
+        let parts: Vec<_> = bursts(&text, BURST).collect();
+        assert_eq!(parts.len(), 12);
+        assert!(parts.iter().all(|p| p.chars().count() <= BURST));
+        assert_eq!(parts.concat(), text);
+        let events: usize = parts.iter().map(|p| unicode_events(p, true).len()).sum();
+        assert_eq!(events, unicode_events(&text, true).len());
+    }
+    // The scalar values that a burst of key events types.
+    fn typed(events: &[INPUT]) -> String {
+        let units: Vec<_> = events
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| unsafe { pair[0].Anonymous.ki.wScan })
+            .collect();
+        String::from_utf16(&units).unwrap()
+    }
+    #[test]
+    fn bursts_type_everything_once_and_recheck_the_field_each_time() {
+        let text = typing_text(
+            &format!("{}🌙\r\n{}", "한".repeat(BURST - 1), "가".repeat(700)),
+            true,
+        );
+        let (mut checks, mut written) = (0, String::new());
+        let result = send_bursts(
+            &text,
+            true,
+            || {
+                checks += 1;
+                Ok(())
+            },
+            |events| {
+                let part = typed(events);
+                assert!(part.chars().count() <= BURST);
+                written.push_str(&part);
+                events.len() as u32
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(written, text);
+        assert_eq!(checks, 4);
+    }
+    #[test]
+    fn only_a_failure_before_the_first_key_can_be_offered_again() {
+        let text = "가".repeat(BURST * 3);
+        // Refused before anything was typed: the reason is kept and nothing is sent.
+        for reason in [CHANGED, HELD] {
+            let mut sent = 0;
+            let result = send_bursts(
+                &text,
+                false,
+                || Err(reason),
+                |events| {
+                    sent += 1;
+                    events.len() as u32
+                },
+            );
+            assert_eq!((result, sent), (Err(reason), 0));
+        }
+        // The field changed after the first burst: stop, and never report a retryable reason.
+        let (mut checks, mut sent) = (0, 0);
+        let result = send_bursts(
+            &text,
+            false,
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    Err(CHANGED)
+                }
+            },
+            |events| {
+                sent += 1;
+                events.len() as u32
+            },
+        );
+        assert_eq!((result, sent), (Err(PARTIAL), 1));
+        // Windows accepted nothing, some of a burst, or failed on a later burst.
+        for (fail_at, accepted, expected) in [(1, 0, REJECTED), (1, 7, PARTIAL), (2, 0, PARTIAL)] {
+            let mut calls = 0;
+            let result = send_bursts(
+                &text,
+                false,
+                || Ok(()),
+                |events| {
+                    calls += 1;
+                    if calls == fail_at {
+                        accepted
+                    } else {
+                        events.len() as u32
+                    }
+                },
+            );
+            assert_eq!((result, calls), (Err(expected), fail_at));
+        }
+    }
+    #[test]
     fn only_empty_or_one_placeholder_line_is_replaceable() {
         assert!(empty_editor_value(&[]));
         assert!(empty_editor_value(&[10]));
@@ -469,7 +623,9 @@ mod tests {
         assert_eq!(typing_text(input, false), "1. 초안 2. 검토  마감 내일");
         let events = unicode_events(input, true);
         let units: Vec<_> = events
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| unsafe {
                 let key = pair[0].Anonymous.ki;
                 assert_eq!(key.wVk, 0);
