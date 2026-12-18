@@ -112,6 +112,7 @@ const BLOCKED: &str =
 pub const CHANGED: &str = "입력 위치가 바뀌어 받아쓰기를 취소했습니다.";
 pub const HELD: &str = "Ctrl, Shift, Alt 또는 Windows 키를 누르고 있어 입력하지 못했습니다.";
 pub const EMPTY: &str = "입력할 내용이 없습니다.";
+pub const CANCELLED: &str = "취소했습니다.";
 // Part of the text is already in the field, so it must not be typed again.
 pub const PARTIAL: &str = "입력 도중 멈춰 나머지를 입력하지 않았습니다. 입력된 내용을 확인하세요.";
 const REJECTED: &str = "이 창에 입력할 수 없습니다. 앱 권한을 확인하세요.";
@@ -274,7 +275,13 @@ impl Target {
         send_bursts(
             &typing_text(text, native_lines),
             native_lines,
-            || self.check_insert(),
+            || {
+                // Esc stops the typing up to the moment each burst is sent.
+                if escape_down() {
+                    return Err(CANCELLED);
+                }
+                self.check_insert()
+            },
             |events| unsafe {
                 SendInput(
                     events.len() as u32,
