@@ -43,11 +43,23 @@ enum Action {
 struct Session {
     action: watch::Sender<Action>,
     down: bool,
+    // The editor lost focus, so the transcript will be kept instead of typed.
+    lost: bool,
+    // A press after that asks for the transcript in the field focused now.
+    again: bool,
 }
 impl Session {
     fn start() -> (Self, watch::Receiver<Action>) {
         let (action, rx) = watch::channel(Action::Recording);
-        (Self { action, down: true }, rx)
+        (
+            Self {
+                action,
+                down: true,
+                lost: false,
+                again: false,
+            },
+            rx,
+        )
     }
 
     fn signal(&mut self, esc: bool, pressed: bool) {
@@ -63,8 +75,17 @@ impl Session {
         }
         self.down = pressed;
         if pressed {
+            if self.lost {
+                self.again = true;
+            }
             self.finish();
         }
+    }
+
+    // The editor lost focus. Stop the microphone but let the transcript finish.
+    fn lose(&mut self) {
+        self.lost = true;
+        self.finish();
     }
 
     // Stop the microphone and complete the transcript. Never overrides a cancellation.
@@ -87,6 +108,38 @@ struct Kept {
     at: std::time::Instant,
 }
 const KEEP: Duration = Duration::from_secs(30);
+
+// Only a transcript of which nothing reached a field can be typed again.
+// After a partial write a second attempt would repeat the first part.
+fn keepable(err: &str) -> bool {
+    err != platform::PARTIAL && err != platform::EMPTY
+}
+
+// Say why the words were not typed and what types them.
+fn keep_note(err: &'static str) -> &'static str {
+    match err {
+        platform::CHANGED => KEPT,
+        platform::HELD => KEPT_HELD,
+        _ => KEPT_ELSEWHERE,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Keeping {
+    Waiting(u64),
+    Expired,
+    Discarded,
+    Gone,
+}
+// `age` is how long a transcript has been kept, or None when none is kept.
+fn keeping(age: Option<Duration>, escape: bool) -> Keeping {
+    match age {
+        None => Keeping::Gone,
+        Some(age) if age >= KEEP => Keeping::Expired,
+        Some(_) if escape => Keeping::Discarded,
+        Some(age) => Keeping::Waiting((KEEP - age).as_secs_f64().ceil() as u64),
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -292,10 +345,16 @@ fn status(app: &AppHandle, phase: &str, text: &str) {
     let _ = app.emit_to("overlay", "status", json!({"phase":phase,"text":text}));
 }
 const CANCEL: &str = "취소했습니다.";
-const KEPT: &str =
-    "입력 위치가 바뀌었습니다. 30초 안에 입력할 곳을 클릭하고 단축키를 누르면 방금 내용을 입력합니다.";
-const KEPT_HELD: &str =
-    "키를 누르고 있어 입력하지 못했습니다. 30초 안에 단축키를 다시 누르면 방금 내용을 입력합니다.";
+// Shown beside a countdown, so these do not repeat how long the words are kept.
+const KEPT: &str = "입력 위치가 바뀌었습니다. 입력할 곳을 클릭하고 단축키를 누르세요.";
+const KEPT_HELD: &str = "키를 누르고 있어 입력하지 못했습니다. 키를 놓고 단축키를 다시 누르세요.";
+const KEPT_ELSEWHERE: &str =
+    "이곳에는 입력하지 못했습니다. 입력할 곳을 클릭하고 단축키를 누르세요.";
+const RETYPING: &str = "방금 받아쓴 내용 입력 중";
+const QUEUED: &str = "전사가 끝나는 대로 지금 입력칸에 입력합니다.";
+const LOST: &str = "입력 위치가 바뀌어 마이크를 껐습니다. 전사를 마무리하고 있습니다.";
+const DISCARDED: &str = "보관한 내용을 지웠습니다.";
+const EXPIRED: &str = "보관 시간이 지나 방금 내용을 지웠습니다.";
 const BROKEN: &str =
     "설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 설정을 확인한 뒤 저장하세요.";
 // A Bluetooth headset can need several seconds to switch to its microphone profile.
@@ -307,6 +366,7 @@ async fn record(
     cfg: &Settings,
     mut action: watch::Receiver<Action>,
     tx: mpsc::Sender<Vec<u8>>,
+    lost: &std::cell::Cell<bool>,
 ) -> Result<()> {
     let mut mic = audio::start(&cfg.mic)?;
     let mut audible = false;
@@ -341,7 +401,15 @@ async fn record(
     if !audible {
         return Err("목소리가 들리지 않습니다. 마이크를 확인하세요.");
     }
-    status(app, "working", "전사 마무리 중");
+    status(
+        app,
+        "working",
+        if lost.get() {
+            LOST
+        } else {
+            "전사 마무리 중"
+        },
+    );
     Ok(())
 }
 
@@ -366,7 +434,7 @@ async fn dictate(
     let usage = app.state::<usage::Meter>();
     let work = async {
         let (_, mut text) = tokio::try_join!(
-            record(app, &cfg, capture, tx),
+            record(app, &cfg, capture, tx, &lost),
             openai::live(&key, &cfg.language, rx, &usage, |delta| {
                 if *action.borrow() == Action::Recording {
                     status(app, "live", delta)
@@ -394,8 +462,7 @@ async fn dictate(
             KEPT
         } else {
             match target.insert(&text, corrected) {
-                Err(platform::CHANGED) => KEPT,
-                Err(platform::HELD) => KEPT_HELD,
+                Err(err) if keepable(err) => keep_note(err),
                 result => {
                     return result.map(|_| {
                         if cfg.cleanup && !corrected {
@@ -422,9 +489,10 @@ async fn dictate(
         // The editor lost focus. Stop the microphone at once, but let the
         // transcript finish so a long dictation is not thrown away.
         lost.set(true);
-        if let Some(session) = &app.state::<Shared>().lock().unwrap().active {
-            session.finish();
+        if let Some(session) = &mut app.state::<Shared>().lock().unwrap().active {
+            session.lose();
         }
+        status(app, "working", LOST);
         while !platform::escape_down() {
             sleep(Duration::from_millis(30)).await;
         }
@@ -450,25 +518,68 @@ fn retype(kept: &Kept, hwnd: usize) -> Result<()> {
     platform::Target::new(hwnd)?.insert(&kept.text, kept.corrected)
 }
 
+// Returns the note to show. A transcript that reached no field stays kept for
+// the rest of its original time, so another field can be tried.
+fn type_kept(app: &AppHandle, kept: Kept, hwnd: usize) -> &'static str {
+    status(app, "working", RETYPING);
+    match retype(&kept, hwnd) {
+        Ok(()) => "",
+        Err(err) if keepable(err) => {
+            app.state::<Shared>().lock().unwrap().kept = Some(kept);
+            keep_note(err)
+        }
+        Err(err) => err,
+    }
+}
+
 // Show the outcome, then hide the overlay unless a newer session took it over.
-// A note stays visible for as long as a kept transcript can still be typed.
-fn conclude(app: &AppHandle, id: u64, note: &str) {
-    status(app, "note", note);
+// While a transcript is kept, count down and let Esc delete it.
+fn conclude(app: &AppHandle, id: u64, mut note: &'static str) {
     let state = app.state::<Shared>();
     state.lock().unwrap().active = None;
-    if !note.is_empty() {
-        let shown = std::time::Instant::now();
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
+    let mut shown = None;
+    loop {
+        let step = {
             let mut s = state.lock().unwrap();
             if SESSION.load(Ordering::SeqCst) != id {
-                break;
+                return;
             }
-            if s.kept.as_ref().is_some_and(|k| k.at.elapsed() >= KEEP) {
+            let step = keeping(
+                s.kept.as_ref().map(|k| k.at.elapsed()),
+                platform::escape_down(),
+            );
+            if matches!(step, Keeping::Expired | Keeping::Discarded) {
                 s.kept = None;
             }
-            if s.kept.is_none() && shown.elapsed() >= Duration::from_secs(4) {
-                break;
+            step
+        };
+        match step {
+            Keeping::Waiting(seconds) => {
+                if shown != Some(seconds) {
+                    shown = Some(seconds);
+                    let _ = app.emit_to(
+                        "overlay",
+                        "status",
+                        json!({"phase":"kept","text":note,"seconds":seconds}),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
+            }
+            Keeping::Expired => note = EXPIRED,
+            Keeping::Discarded => note = DISCARDED,
+            // Typed, never kept, or cleared by saving the settings.
+            Keeping::Gone if shown.is_some() => note = "",
+            Keeping::Gone => {}
+        }
+        break;
+    }
+    status(app, "note", note);
+    if !note.is_empty() {
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(250));
+            if SESSION.load(Ordering::SeqCst) != id {
+                return;
             }
         }
     }
@@ -502,7 +613,11 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     let state = app.state::<Shared>();
     let mut s = state.lock().unwrap();
     if let Some(session) = &mut s.active {
+        let queued = session.again;
         session.signal(esc, pressed);
+        if session.again && !queued {
+            status(app, "working", QUEUED);
+        }
         return;
     }
     if s.updating || !s.cfg.enabled || !pressed || esc {
@@ -517,22 +632,16 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     let cfg = s.cfg.clone();
     let (session, rx) = Session::start();
     s.active = Some(session);
-    drop(s);
+    // Under the lock, so the previous session's countdown never sees its
+    // transcript taken while it still owns the overlay.
     let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    drop(s);
     let hwnd = platform::foreground();
     let app = app.clone();
     if let Some(kept) = kept {
         overlay(&app);
-        status(&app, "working", "방금 받아쓴 내용 입력 중");
         std::thread::spawn(move || {
-            let note = match retype(&kept, hwnd) {
-                Ok(()) => "",
-                Err(err) => {
-                    // Still within its original 30 seconds. Try another field.
-                    app.state::<Shared>().lock().unwrap().kept = Some(kept);
-                    err
-                }
-            };
+            let note = type_kept(&app, kept, hwnd);
             conclude(&app, id, note);
         });
         return;
@@ -557,10 +666,25 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
         // Cancelled and failed sessions can also have sent audio.
         app.state::<usage::Meter>().lock().unwrap().flush();
         let _ = app.emit_to("main", "usage-changed", ());
-        let note = match result {
+        let mut note = match result {
             Ok("") | Err(CANCEL) => "",
             Ok(s) | Err(s) => s,
         };
+        // A press while the transcript was finishing asked for it at once. Decide
+        // under one lock, so a later press finds either this session or the kept words.
+        let asked = {
+            let state = app.state::<Shared>();
+            let mut s = state.lock().unwrap();
+            if s.active.as_ref().is_some_and(|session| session.again) {
+                s.kept.take()
+            } else {
+                s.active = None;
+                None
+            }
+        };
+        if let Some(kept) = asked {
+            note = type_kept(&app, kept, platform::foreground());
+        }
         conclude(&app, id, note);
     });
 }
@@ -748,6 +872,63 @@ mod tests {
         session.signal(true, true);
         session.finish();
         assert_eq!(*rx.borrow(), Action::Cancel);
+    }
+    #[test]
+    fn a_press_after_focus_loss_asks_for_the_transcript_but_never_restarts() {
+        // While the editor still has focus, extra presses during finishing do nothing.
+        let (mut session, rx) = Session::start();
+        session.signal(false, false);
+        session.signal(false, true);
+        session.signal(false, false);
+        session.signal(false, true);
+        assert!(!session.again);
+        assert_eq!(*rx.borrow(), Action::Finish);
+
+        let (mut session, mut rx) = Session::start();
+        session.lose();
+        assert_eq!(*rx.borrow_and_update(), Action::Finish);
+        // The key that started the dictation is still down: releasing it is not a press.
+        session.signal(false, false);
+        assert!(!session.again);
+        session.signal(false, true);
+        assert!(session.again);
+        assert!(!rx.has_changed().unwrap());
+        session.signal(true, true);
+        assert_eq!(*rx.borrow(), Action::Cancel);
+    }
+    #[test]
+    fn only_a_transcript_that_reached_no_field_is_kept() {
+        for err in [
+            platform::CHANGED,
+            platform::HELD,
+            "이 창에 입력할 수 없습니다.",
+        ] {
+            assert!(keepable(err), "{err}");
+        }
+        assert!(!keepable(platform::PARTIAL));
+        assert!(!keepable(platform::EMPTY));
+        assert_eq!(keep_note(platform::CHANGED), KEPT);
+        assert_eq!(keep_note(platform::HELD), KEPT_HELD);
+        assert_eq!(keep_note("이 창에 입력할 수 없습니다."), KEPT_ELSEWHERE);
+    }
+    #[test]
+    fn kept_words_count_down_then_expire_and_escape_deletes_them() {
+        let secs = Duration::from_secs;
+        assert_eq!(keeping(None, false), Keeping::Gone);
+        assert_eq!(keeping(None, true), Keeping::Gone);
+        assert_eq!(keeping(Some(secs(0)), false), Keeping::Waiting(30));
+        assert_eq!(
+            keeping(Some(Duration::from_millis(100)), false),
+            Keeping::Waiting(30)
+        );
+        assert_eq!(
+            keeping(Some(Duration::from_millis(29_001)), false),
+            Keeping::Waiting(1)
+        );
+        assert_eq!(keeping(Some(secs(12)), true), Keeping::Discarded);
+        // Time wins over Esc and over a late shortcut press.
+        assert_eq!(keeping(Some(KEEP), false), Keeping::Expired);
+        assert_eq!(keeping(Some(KEEP + secs(5)), true), Keeping::Expired);
     }
     #[test]
     fn legacy_hold_needs_consent_but_toggle_settings_are_unchanged() {
