@@ -51,13 +51,32 @@ pub async fn live(
     usage: &Meter,
     preview: impl Fn(&str),
 ) -> Result<String> {
-    transcribe(|| connect(key), languages, audio, usage, preview).await
+    transcribe(
+        || connect(key, Endpoint::Transcribe),
+        languages,
+        audio,
+        usage,
+        preview,
+    )
+    .await
 }
 
-async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
-    let mut request = "wss://api.openai.com/v1/realtime?intent=transcription"
-        .into_client_request()
-        .map_err(|_| NETWORK)?;
+pub(crate) enum Endpoint {
+    Transcribe,
+    Translate,
+}
+
+pub(crate) async fn connect(
+    key: &str,
+    endpoint: Endpoint,
+) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
+    let url = match endpoint {
+        Endpoint::Transcribe => "wss://api.openai.com/v1/realtime?intent=transcription",
+        Endpoint::Translate => {
+            "wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate"
+        }
+    };
+    let mut request = url.into_client_request().map_err(|_| NETWORK)?;
     let mut auth = format!("Bearer {key}")
         .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()
         .map_err(|_| INVALID)?;
@@ -68,6 +87,9 @@ async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net:
         .map_err(|_| TIMEOUT)?
         .map_err(|e| match e {
             Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => INVALID,
+            Error::Http(_) if matches!(endpoint, Endpoint::Translate) => {
+                "실시간 번역에 연결하지 못했습니다. 모델 접근 권한과 잔액을 확인하세요."
+            }
             Error::Http(_) => PROTOCOL,
             _ => NETWORK,
         })?;
@@ -137,7 +159,7 @@ impl Turn {
     }
 }
 
-async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+pub(crate) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     msg: Value,
 ) -> Result<()> {
@@ -352,12 +374,18 @@ pub(crate) async fn rewrite(
     growth: usize,
     request: impl Fn(&str) -> Value,
 ) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        // One part holds up to 2,000 characters. A slow network gets the raw text instead.
-        .timeout(Duration::from_secs(20))
-        .build()
-        .ok()?;
+    // Reuse idle HTTPS connections across conversation turns. Authorization
+    // remains per request and is never put in the client's default headers.
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if CLIENT.get().is_none() {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .ok()?;
+        let _ = CLIENT.set(client);
+    }
+    let client = CLIENT.get()?;
     let mut result = String::new();
     for part in cleanup_parts(raw) {
         let trimmed = part.trim();

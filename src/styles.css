@@ -724,7 +724,9 @@ button:disabled {
   flex-direction: column;
   gap: 14px;
 }
-.turns li:not(.talk-empty, .talk-end) {
+.turns > :where(.ours, .theirs) {
+  flex-shrink: 0;
+  white-space: pre-wrap;
   max-width: 88%;
   padding: 14px 18px;
   border-radius: 16px;
@@ -733,11 +735,44 @@ button:disabled {
 }
 .turns .ours {
   align-self: flex-start;
+  background: #e7f5ed;
+  border-color: #c7e6d6;
+  border-top-left-radius: 4px;
 }
 .turns .theirs {
   align-self: flex-end;
-  background: #e9f6ef;
-  border-color: #c5e3d3;
+  background: #edf4fc;
+  border-color: #d1e2f3;
+  border-top-right-radius: 4px;
+}
+.turn-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 3px;
+  white-space: normal;
+}
+.turn-label .interim {
+  font-size: 12px;
+  font-weight: 600;
+  color: #78511b;
+}
+.turns li[aria-busy="true"] .means:not(.pending)::after {
+  content: "";
+  display: inline-block;
+  vertical-align: -0.08em;
+  height: 1em;
+  width: 2px;
+  margin-left: 4px;
+  background: currentColor;
+}
+.turns .speaker-name {
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+}
+.theirs .speaker-name {
+  color: #23537c;
 }
 .turns .said {
   font-size: 15px;
@@ -745,8 +780,8 @@ button:disabled {
 }
 .turns .means {
   margin-top: 6px;
-  font-size: 30px;
-  line-height: 1.35;
+  font-size: clamp(21px, 3vw, 28px);
+  line-height: 1.4;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -766,27 +801,141 @@ button:disabled {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 3px;
   text-align: center;
   color: var(--muted);
-  font-size: 16px;
-  line-height: 1.7;
+  word-break: keep-all;
+  font-size: 15px;
 }
-.talk-empty kbd + kbd {
+.talk-empty strong {
+  font-size: 20px;
+  color: #172d2b;
+}
+.talk-empty [lang] {
+  margin-top: 10px;
+}
+.talk-tools {
+  flex: none;
+  padding: 0 20px 16px;
+  background: white;
+  border-top: 1px solid var(--line);
+}
+.speakers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.speaker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 10px 12px;
+  min-height: 54px;
+  font-size: 16px;
+  border-radius: 13px;
+}
+.speaker b {
   margin-left: 5px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.speaker[data-held="true"]:enabled {
+  outline: 3px solid #0b7660;
+  outline-offset: 2px;
+}
+.speaker[data-held="true"] kbd {
+  background: white;
+  color: #172d2b;
+}
+.speaker.patient:enabled {
+  background: #285982;
+}
+.speaker.patient:enabled:hover {
+  background: #1d4365;
+}
+.speaker[aria-pressed="true"]:enabled {
+  background: #9b391e;
+}
+.speaker kbd {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  box-shadow: none;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  margin-left: 6px;
+}
+.talk-compose {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #a8bbb3;
+  border-radius: 14px;
+  padding: 7px;
+  margin-top: 12px;
+}
+.talk-compose:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px #0d7d5621;
+}
+.talk-compose .select {
+  width: 107px;
+  margin: 0;
+  flex: none;
+}
+.talk-compose select {
+  border: none;
+  background: #eef4f0;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 8px 23px 8px 10px;
+}
+.talk-compose .select svg {
+  width: 15px;
+  height: 15px;
+  top: 10px;
+  right: 7px;
+}
+.talk-compose textarea {
+  flex: 1;
+  field-sizing: content;
+  min-height: 34px;
+  max-height: min(115px, 16vh);
+  margin: 0;
+  resize: none;
+  padding: 5px 2px;
+  font-size: 16px;
+  border: none;
+  border-radius: 0;
+  outline: none;
+}
+.talk-compose .send {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.end-auto {
+  padding: 4px 10px;
 }
 .talk-foot {
   display: flex;
   align-items: center;
-  gap: 15px;
-  min-height: 62px;
-  padding: 10px 20px;
-  background: white;
-  border-top: 1px solid var(--line);
+  gap: 12px;
+  min-height: 42px;
+  padding: 7px 0;
   color: var(--muted);
   font-size: 13px;
 }
 .talk-foot.live {
+  margin: 0 -20px 10px;
+  padding-inline: 20px;
   background: #132524;
   color: white;
 }
@@ -808,9 +957,59 @@ button:disabled {
 .talk-foot .heard span {
   flex: none;
 }
+.talk-foot .talk-cost {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
 .talk-foot small {
   color: #a9f4cf;
   white-space: nowrap;
+}
+@media (max-width: 660px), (max-height: 500px) {
+  .talk-head {
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .talk-head .select {
+    width: min(38vw, 190px);
+  }
+  .talk-head .pair {
+    font-size: 12px;
+  }
+  .talk .talk-notice {
+    padding: 4px 12px;
+    font-size: 11px;
+  }
+  .talk-tools {
+    padding: 0 12px 9px;
+  }
+  .talk-foot .talk-cost { font-size: 11px; }
+  .talk-foot.live {
+    margin: 0 -12px 5px;
+    padding-inline: 12px;
+  }
+  .talk-foot {
+    font-size: 12px;
+    min-height: 34px;
+    padding: 4px 0;
+  }
+  .speakers { gap: 7px; }
+  .speaker {
+    font-size: 14px;
+    gap: 5px;
+    padding: 6px;
+    min-height: 42px;
+  }
+  .speaker b { font-size: 13px; margin-left: 2px; }
+  .speaker kbd { margin-left: 0; padding: 1px 4px; font-size: 11px; }
+  .talk-compose { margin-top: 7px; padding: 4px; }
+  .talk-compose textarea { font-size: 14px; }
+  .turns { padding: 8px 12px 2px; gap: 6px; }
+  .talk-empty { font-size: 13px; }
+  .talk-empty strong { font-size: 16px; }
+  .talk-empty [lang] { margin-top: 2px; }
 }
 @media (max-width: 610px) {
   main,
