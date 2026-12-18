@@ -1,6 +1,6 @@
 <h1 align="center"><img src="src/icon.svg" alt="" width="36" valign="middle"> VoiceType</h1>
 
-<p align="center">말한 내용을 커서 자리에 입력해 주는 Windows 음성 타이핑 앱입니다.</p>
+<p align="center">Windows용 실시간 받아쓰기 앱</p>
 
 <p align="center">
   <picture>
@@ -10,11 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.16/VoiceType_0.2.16_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
-  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.16">v0.2.16</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
+  <a href="https://github.com/mjone2025/VoiceType/releases/download/v0.2.18/VoiceType_0.2.18_x64-setup.exe"><img src="docs/images/download.svg" width="296" alt="Windows용 VoiceType 설치 파일 다운로드"></a><br>
+  Windows 11 x64 · <a href="https://github.com/mjone2025/VoiceType/releases/tag/v0.2.18">v0.2.18</a> · <a href="docs/install.md#ai에게-설치-맡기기">AI에게 설치 맡기기</a>
 </p>
-
-v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.14 이하에서는 트레이에서 VoiceType을 **종료**한 뒤 위 설치 파일을 실행하세요. [업데이트 방법](docs/install.md#업데이트)
 
 <a name="처음-설정"></a>
 
@@ -24,9 +22,10 @@ v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.
 
 [API 키 발급하기](https://platform.openai.com/api-keys) · [발급 방법과 크레딧 신청 안내](docs/openai.md)
 
-1. VoiceType을 설치하고 실행합니다.
-2. 발급받은 키를 앱의 **OpenAI API 키** 칸에 붙여넣습니다.
-3. **받아쓰기 사용**을 켜고 **직접 설정**에서 단축키를 지정한 뒤 **설정 저장**을 누릅니다.
+1. 내려받은 `.exe` 파일을 실행해 설치한 뒤 시작 메뉴에서 **VoiceType**을 엽니다. [설치 안내](docs/install.md#처음-설치하기)
+2. **OpenAI API 키** 칸에 키를 붙여넣습니다.
+3. **받아쓰기 사용**을 켜고 **직접 설정**을 누릅니다.
+4. 단축키를 지정하고 **설정 저장**을 누릅니다.
 
 <details>
 <summary>API 키 입력 예시와 Windows 경고 안내</summary>
@@ -35,7 +34,7 @@ v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.
 
 - Windows 게시자 서명이 없어 설치할 때 경고가 뜰 수 있습니다. 앱에서 업데이트할 때는 설치 파일의 서명과 버전을 확인합니다.
 - 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [설치 파일 위변조 확인 방법](docs/install.md#다운로드만-검증할-때)
-- [실제 설정 화면 보기 · Ctrl + Shift를 지정한 예시](docs/images/settings.png)
+- [설정 화면 보기 · Ctrl + Shift와 API 크레딧 사용량 예시](docs/images/settings.png)
 
 </details>
 
@@ -75,7 +74,7 @@ v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.
 
 ## 비용과 개인정보
 
-앱은 무료입니다. 3분간 말하면 문장교정을 포함해 OpenAI API 사용료가 [약 70원](docs/guide.md#요금과-데이터-처리) 듭니다.
+앱은 무료입니다. 3분간 말하면 문장교정을 포함해 본인의 OpenAI API 크레딧이 [약 $0.052](docs/guide.md#요금과-데이터-처리) 소모됩니다.
 
 음성은 OpenAI로 전송됩니다. **개인정보나 비밀번호는 말하지 마세요.**
 
@@ -84,12 +83,14 @@ v0.2.15부터는 설정 창에서 **업데이트 확인**을 누르세요. v0.2.
 
 | 기능 | OpenAI API와 모델 | [표준 요금](https://developers.openai.com/api/docs/pricing) |
 | --- | --- | --- |
-| 실시간 전사 | Realtime API · `gpt-live-transcribe` | 1분당 약 $0.017 (약 23원) |
+| 실시간 전사 | Realtime API · `gpt-live-transcribe` | 분당 $0.017 |
 | AI 문장교정 (선택) | Responses API · `gpt-6-luna` | 100만 토큰당 입력 $0.10 · 출력 $0.50 |
 
-- A4 한 장(300단어)을 3분간 말하고, 1달러를 1,340원으로 가정한 예시입니다. 문장교정을 끄면 전사 요금만 듭니다.
+- A4 한 장(300단어)을 3분간 말한 예시입니다. 문장교정을 끄면 전사에 $0.051이 소모됩니다.
 - 문장교정을 켜면 전사문도 OpenAI로 전송됩니다. VoiceType은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#요금과-데이터-처리).
 
 </details>
 
 [API 키 발급과 크레딧 신청](docs/openai.md) · [사용 가이드](docs/guide.md) · [직접 빌드하기](docs/build.md) · [MIT 라이선스](LICENSE)
+
+VoiceType은 주식회사 엠제이원컴퍼니가 개발·배포합니다.

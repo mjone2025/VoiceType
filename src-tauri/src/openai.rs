@@ -1,4 +1,7 @@
-use crate::{Result, Settings};
+use crate::{
+    usage::{Meter, PCM_PER_SECOND},
+    Result, Settings,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -19,7 +22,6 @@ const INVALID: &str = "API 키 또는 모델 접근 권한을 확인하세요.";
 const PROTOCOL: &str = "실시간 전사에 실패했습니다. API 사용 권한과 잔액을 확인하세요.";
 const TIMEOUT: &str = "OpenAI 응답 시간이 초과됐습니다.";
 const EMPTY: &str = "인식된 말이 없습니다.";
-const PCM_PER_SECOND: usize = 24_000 * 2;
 const MIN_AUDIO: usize = PCM_PER_SECOND / 10;
 const SEEK_PAUSE: usize = 180 * PCM_PER_SECOND;
 const ROLL_OVER: usize = 240 * PCM_PER_SECOND;
@@ -45,9 +47,10 @@ pub async fn live(
     key: &str,
     language: &str,
     audio: mpsc::Receiver<Vec<u8>>,
+    usage: &Meter,
     preview: impl Fn(&str),
 ) -> Result<String> {
-    transcribe(|| connect(key), language, audio, preview).await
+    transcribe(|| connect(key), language, audio, usage, preview).await
 }
 
 async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
@@ -76,6 +79,7 @@ async fn transcribe<S, F>(
     mut open: impl FnMut() -> F,
     language: &str,
     mut audio: mpsc::Receiver<Vec<u8>>,
+    usage: &Meter,
     preview: impl Fn(&str),
 ) -> Result<String>
 where
@@ -90,6 +94,7 @@ where
             language,
             frame,
             &mut audio,
+            usage,
             &preview,
             first_turn,
         )
@@ -144,11 +149,26 @@ async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     .map_err(|_| NETWORK)
 }
 
+async fn append<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    bytes: &[u8],
+    usage: &Meter,
+) -> Result<()> {
+    send(
+        ws,
+        json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(bytes)}),
+    )
+    .await?;
+    usage.lock().unwrap().audio(bytes.len());
+    Ok(())
+}
+
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
     language: &str,
     first: Vec<u8>,
     audio: &mut mpsc::Receiver<Vec<u8>>,
+    usage: &Meter,
     preview: &impl Fn(&str),
     first_turn: bool,
 ) -> Result<String> {
@@ -172,14 +192,14 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             }, if !committed => {
                 if let Some(bytes) = data {
                     let rotate = turn.push(&bytes);
-                    send(&mut ws, json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(bytes)})).await?;
+                    append(&mut ws, &bytes, usage).await?;
                     if !rotate { continue; }
                 }
                 if turn.bytes < MIN_AUDIO {
                     if first_turn { return Err("음성이 너무 짧습니다. 다시 말해 주세요."); }
                     // A stop immediately after a handoff can leave a very short tail.
                     let silence = vec![0u8; MIN_AUDIO - turn.bytes];
-                    send(&mut ws, json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(silence)})).await?;
+                    append(&mut ws, &silence, usage).await?;
                 }
                 send(&mut ws, json!({"type":"input_audio_buffer.commit"})).await?;
                 committed = true;
@@ -309,7 +329,20 @@ fn cleanup_parts(mut raw: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
+fn count_correction(response: &Value, meter: &Meter) {
+    let usage = &response["usage"];
+    if let (Some(input), Some(output)) = (
+        usage["input_tokens"].as_u64(),
+        usage["output_tokens"].as_u64(),
+    ) {
+        let cached = usage["input_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0);
+        meter.lock().unwrap().correction(input, cached, output);
+    }
+}
+
+pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Option<String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         // One part holds up to 2,000 characters. A slow network gets the raw text instead.
@@ -332,7 +365,10 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str) -> Option<String> {
             .ok()?
             .error_for_status()
             .ok()?;
-        let edited = cleaned(&response.json().await.ok()?)?;
+        let response = response.json().await.ok()?;
+        // Account for each response even if a later chunk falls back to raw text.
+        count_correction(&response, usage);
+        let edited = cleaned(&response)?;
         if edited.chars().count() > trimmed.chars().count() * 3 + 32 {
             return None;
         }
@@ -442,17 +478,20 @@ mod tests {
                 send(&mut server, json!({"type":"conversation.item.input_audio_transcription.completed","item_id":"this","transcript":part})).await.unwrap();
             }
         };
+        let meter = Meter::default();
         let (result, _, _) = tokio::join!(
             transcribe(
                 || std::future::ready(Ok(clients.next().unwrap())),
                 "ko",
                 rx,
+                &meter,
                 |_| {}
             ),
             mock,
             feed
         );
         assert_eq!(result.unwrap(), format!("{long} 끝."));
+        assert_eq!(meter.lock().unwrap().today_estimate().seconds, 420.1);
         assert!(clients.next().is_none());
     }
     #[test]
@@ -573,12 +612,37 @@ mod tests {
                 }
             };
             let mut rx = rx;
+            let meter = Meter::default();
             let (result, _) = tokio::join!(
-                exchange(client, "", vec![0; MIN_AUDIO], &mut rx, &|_| {}, true),
+                exchange(
+                    client,
+                    "",
+                    vec![0; MIN_AUDIO],
+                    &mut rx,
+                    &meter,
+                    &|_| {},
+                    true
+                ),
                 mock
             );
             assert_eq!(result, Err(if close { NETWORK } else { PROTOCOL }));
+            assert_eq!(meter.lock().unwrap().today_estimate().seconds, 0.1);
         }
+    }
+    #[test]
+    fn sums_reported_usage_even_for_incomplete_corrections() {
+        let meter = Meter::default();
+        count_correction(
+            &json!({"usage":{"input_tokens":100,"output_tokens":10}}),
+            &meter,
+        );
+        count_correction(
+            &json!({"status":"incomplete","usage":{"input_tokens":100,
+            "input_tokens_details":{"cached_tokens":50},"output_tokens":10}}),
+            &meter,
+        );
+        count_correction(&json!({"usage":null}), &meter);
+        assert!((meter.lock().unwrap().today_estimate().usd - 0.0000255).abs() < 1e-10);
     }
     #[test]
     fn cleanup_refuses_incomplete() {
@@ -634,11 +698,13 @@ mod tests {
             }
         };
         let mut client = Some(client);
+        let meter = Meter::default();
         let (result, _) = tokio::join!(
             transcribe(
                 || std::future::ready(Ok(client.take().unwrap())),
                 "ko",
                 rx,
+                &meter,
                 |s| notify.send(s.to_owned()).unwrap()
             ),
             mock

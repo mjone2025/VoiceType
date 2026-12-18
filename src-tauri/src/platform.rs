@@ -1,6 +1,7 @@
 use crate::Result;
 use windows::Win32::{System::Com::*, UI::Accessibility::*};
 use windows_sys::Win32::{
+    Foundation::HWND,
     Security::Credentials::*,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
@@ -63,21 +64,22 @@ pub fn save_key(value: &str) -> Result<()> {
 pub fn foreground() -> usize {
     unsafe { GetForegroundWindow() as usize }
 }
-// Showing a WebView using SW_SHOW can activate it even when it isn't focusable.
-// Keep both visibility transitions non-activating so the original editor retains focus.
+fn overlay_placement(visible: bool) -> (HWND, SET_WINDOW_POS_FLAGS) {
+    // While hidden the overlay can fall behind other windows, even with
+    // WS_EX_TOPMOST set. Raise it on each show without taking focus from the editor.
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if visible {
+        (HWND_TOPMOST, flags | SWP_SHOWWINDOW)
+    } else {
+        (std::ptr::null_mut(), flags | SWP_HIDEWINDOW | SWP_NOZORDER)
+    }
+}
+
 pub fn overlay_visible(window: &tauri::WebviewWindow, visible: bool) {
     if let Ok(hwnd) = window.hwnd() {
-        let flags = SWP_NOMOVE
-            | SWP_NOSIZE
-            | SWP_NOACTIVATE
-            | SWP_NOZORDER
-            | if visible {
-                SWP_SHOWWINDOW
-            } else {
-                SWP_HIDEWINDOW
-            };
+        let (after, flags) = overlay_placement(visible);
         unsafe {
-            SetWindowPos(hwnd.0, std::ptr::null_mut(), 0, 0, 0, 0, flags);
+            SetWindowPos(hwnd.0, after, 0, 0, 0, 0, flags);
         }
     }
 }
@@ -374,6 +376,19 @@ fn unicode_events(text: &str, keep_lines: bool) -> Vec<INPUT> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_raises_only_on_show_and_never_takes_focus() {
+        let (after, show) = overlay_placement(true);
+        let (_, hide) = overlay_placement(false);
+        assert_eq!(after, HWND_TOPMOST);
+        assert_eq!(show & SWP_NOZORDER, 0);
+        assert_ne!(show & SWP_SHOWWINDOW, 0);
+        assert_ne!(hide & SWP_NOZORDER, 0);
+        assert_ne!(hide & SWP_HIDEWINDOW, 0);
+        assert_ne!(show & SWP_NOACTIVATE, 0);
+        assert_ne!(hide & SWP_NOACTIVATE, 0);
+    }
 
     #[test]
     fn only_nonstandard_editors_require_a_native_caret() {
