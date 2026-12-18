@@ -33,10 +33,11 @@ fn final_wait_for(bytes: usize) -> Duration {
     Duration::from_secs(12 + (bytes / PCM_PER_SECOND / 10) as u64)
 }
 
-fn session(language: &str) -> Value {
+// `languages` are hints for the speech that is expected. None means any language.
+fn session(languages: &[&str]) -> Value {
     let mut model = json!({"model":"gpt-live-transcribe","delay":"low"});
-    if !language.is_empty() {
-        model["languages"] = json!([language]);
+    if !languages.is_empty() {
+        model["languages"] = json!(languages);
     }
     json!({"type":"session.update","session":{"type":"transcription","audio":{"input":{
         "format":{"type":"audio/pcm","rate":24000},"transcription":model,"turn_detection":null
@@ -45,18 +46,37 @@ fn session(language: &str) -> Value {
 
 pub async fn live(
     key: &str,
-    language: &str,
+    languages: &[&str],
     audio: mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
     preview: impl Fn(&str),
 ) -> Result<String> {
-    transcribe(|| connect(key), language, audio, usage, preview).await
+    transcribe(
+        || connect(key, Endpoint::Transcribe),
+        languages,
+        audio,
+        usage,
+        preview,
+    )
+    .await
 }
 
-async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
-    let mut request = "wss://api.openai.com/v1/realtime?intent=transcription"
-        .into_client_request()
-        .map_err(|_| NETWORK)?;
+pub(crate) enum Endpoint {
+    Transcribe,
+    Translate,
+}
+
+pub(crate) async fn connect(
+    key: &str,
+    endpoint: Endpoint,
+) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
+    let url = match endpoint {
+        Endpoint::Transcribe => "wss://api.openai.com/v1/realtime?intent=transcription",
+        Endpoint::Translate => {
+            "wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate"
+        }
+    };
+    let mut request = url.into_client_request().map_err(|_| NETWORK)?;
     let mut auth = format!("Bearer {key}")
         .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()
         .map_err(|_| INVALID)?;
@@ -67,6 +87,9 @@ async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net:
         .map_err(|_| TIMEOUT)?
         .map_err(|e| match e {
             Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => INVALID,
+            Error::Http(_) if matches!(endpoint, Endpoint::Translate) => {
+                "실시간 번역에 연결하지 못했습니다. 모델 접근 권한과 잔액을 확인하세요."
+            }
             Error::Http(_) => PROTOCOL,
             _ => NETWORK,
         })?;
@@ -77,7 +100,7 @@ async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net:
 // across turns. Only a closed audio channel finishes the whole dictation.
 async fn transcribe<S, F>(
     mut open: impl FnMut() -> F,
-    language: &str,
+    languages: &[&str],
     mut audio: mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
     preview: impl Fn(&str),
@@ -91,7 +114,7 @@ where
     while let Some(frame) = audio.recv().await {
         let part = exchange(
             open().await?,
-            language,
+            languages,
             frame,
             &mut audio,
             usage,
@@ -136,7 +159,7 @@ impl Turn {
     }
 }
 
-async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+pub(crate) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     msg: Value,
 ) -> Result<()> {
@@ -165,14 +188,14 @@ async fn append<S: AsyncRead + AsyncWrite + Unpin>(
 
 async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
-    language: &str,
+    languages: &[&str],
     first: Vec<u8>,
     audio: &mut mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
     preview: &impl Fn(&str),
     first_turn: bool,
 ) -> Result<String> {
-    send(&mut ws, session(language)).await?;
+    send(&mut ws, session(languages)).await?;
     let mut buffered = Some(first);
     let mut delta = String::new();
     let mut committed = false;
@@ -231,7 +254,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
-fn cleaned(response: &Value) -> Option<String> {
+pub(crate) fn cleaned(response: &Value) -> Option<String> {
     if response["status"] != "completed" {
         return None;
     }
@@ -302,7 +325,7 @@ fn cleanup_request(cfg: &Settings, raw: &str) -> Value {
 
 // Bound each model response, not the length of the dictation. Split near
 // sentence boundaries so adjacent words stay together, including UTF-8 text.
-fn cleanup_parts(mut raw: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn cleanup_parts(mut raw: &str) -> impl Iterator<Item = &str> {
     const CHARS: usize = 2_000;
     std::iter::from_fn(move || {
         if raw.is_empty() {
@@ -342,13 +365,27 @@ fn count_correction(response: &Value, meter: &Meter) {
     }
 }
 
-pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        // One part holds up to 2,000 characters. A slow network gets the raw text instead.
-        .timeout(Duration::from_secs(20))
-        .build()
-        .ok()?;
+// Rewrite text with the text model, part by part. `request` builds the request
+// for one part. A result more than `growth` times longer than its part is refused.
+pub(crate) async fn rewrite(
+    key: &str,
+    raw: &str,
+    usage: &Meter,
+    growth: usize,
+    request: impl Fn(&str) -> Value,
+) -> Option<String> {
+    // Reuse idle HTTPS connections across conversation turns. Authorization
+    // remains per request and is never put in the client's default headers.
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if CLIENT.get().is_none() {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .ok()?;
+        let _ = CLIENT.set(client);
+    }
+    let client = CLIENT.get()?;
     let mut result = String::new();
     for part in cleanup_parts(raw) {
         let trimmed = part.trim();
@@ -359,7 +396,7 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Opt
         let response = client
             .post("https://api.openai.com/v1/responses")
             .bearer_auth(key)
-            .json(&cleanup_request(cfg, trimmed))
+            .json(&request(trimmed))
             .send()
             .await
             .ok()?
@@ -369,7 +406,7 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Opt
         // Account for each response even if a later chunk falls back to raw text.
         count_correction(&response, usage);
         let edited = cleaned(&response)?;
-        if edited.chars().count() > trimmed.chars().count() * 3 + 32 {
+        if edited.chars().count() > trimmed.chars().count() * growth + 32 {
             return None;
         }
         result.push_str(&part[..part.len() - part.trim_start().len()]);
@@ -377,6 +414,10 @@ pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Opt
         result.push_str(&part[part.trim_end().len()..]);
     }
     Some(result)
+}
+
+pub async fn cleanup(key: &str, cfg: &Settings, raw: &str, usage: &Meter) -> Option<String> {
+    rewrite(key, raw, usage, 3, |part| cleanup_request(cfg, part)).await
 }
 
 #[cfg(test)]
@@ -452,7 +493,7 @@ mod tests {
                     let msg = server.next().await.unwrap().unwrap();
                     let event: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
                     match event["type"].as_str().unwrap() {
-                        "session.update" => assert_eq!(event, session("ko")),
+                        "session.update" => assert_eq!(event, session(&["ko"])),
                         "input_audio_buffer.append" => {
                             let pcm = STANDARD.decode(event["audio"].as_str().unwrap()).unwrap();
                             let fill = if index == 2 && bytes >= 1920 {
@@ -482,7 +523,7 @@ mod tests {
         let (result, _, _) = tokio::join!(
             transcribe(
                 || std::future::ready(Ok(clients.next().unwrap())),
-                "ko",
+                &["ko"],
                 rx,
                 &meter,
                 |_| {}
@@ -616,7 +657,7 @@ mod tests {
             let (result, _) = tokio::join!(
                 exchange(
                     client,
-                    "",
+                    &[],
                     vec![0; MIN_AUDIO],
                     &mut rx,
                     &meter,
@@ -653,9 +694,14 @@ mod tests {
             ),
             Some("OK".into())
         );
-        assert!(session("")["session"]["audio"]["input"]["transcription"]
+        assert!(session(&[])["session"]["audio"]["input"]["transcription"]
             .get("languages")
             .is_none());
+        // A conversation expects both of its languages.
+        assert_eq!(
+            session(&["ko", "vi"])["session"]["audio"]["input"]["transcription"]["languages"],
+            json!(["ko", "vi"])
+        );
     }
     #[tokio::test]
     async fn live_preview_and_final() {
@@ -669,7 +715,7 @@ mod tests {
             let config: Value =
                 serde_json::from_str(server.next().await.unwrap().unwrap().to_text().unwrap())
                     .unwrap();
-            assert_eq!(config, session("ko"));
+            assert_eq!(config, session(&["ko"]));
             assert!(server
                 .next()
                 .await
@@ -702,7 +748,7 @@ mod tests {
         let (result, _) = tokio::join!(
             transcribe(
                 || std::future::ready(Ok(client.take().unwrap())),
-                "ko",
+                &["ko"],
                 rx,
                 &meter,
                 |s| notify.send(s.to_owned()).unwrap()

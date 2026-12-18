@@ -1,5 +1,5 @@
 //! Saved settings and the rules for which shortcuts may be bound.
-use crate::{native_shortcut, super_key};
+use crate::{native_shortcut, super_key, translate};
 use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::Shortcut;
 
@@ -28,10 +28,19 @@ pub struct Settings {
     pub english_medical_terms: bool,
     pub prompt: String,
     pub enabled: bool,
+    // Empty while conversation translation is not used.
+    #[serde(default)]
+    pub translate_shortcut: String,
+    // The language of the person who does not speak Korean.
+    #[serde(default = "default_translate_language")]
+    pub translate_language: String,
 }
 
 fn default_english_dev_terms() -> bool {
     true
+}
+fn default_translate_language() -> String {
+    translate::DEFAULT_LANGUAGE.into()
 }
 
 impl Default for Settings {
@@ -46,6 +55,8 @@ impl Default for Settings {
             english_medical_terms: false,
             prompt: String::new(),
             enabled: false,
+            translate_shortcut: String::new(),
+            translate_language: default_translate_language(),
         }
     }
 }
@@ -55,7 +66,17 @@ impl Settings {
             && matches!(self.language.as_str(), "" | "ko" | "en" | "ja" | "zh")
             && self.prompt.len() <= 4000
             && self.mic.len() <= 1024
+            && (self.translate_shortcut.is_empty()
+                || (valid_translate_shortcut(&self.translate_shortcut)
+                    && self.translate_shortcut != self.shortcut))
+            && translate::supports(&self.translate_language)
     }
+}
+
+// The translation shortcut is an ordinary registered hotkey. The keys that need
+// a keyboard hook (Ctrl + Shift alone, the Windows key, the menu key) stay with dictation.
+pub fn valid_translate_shortcut(value: &str) -> bool {
+    !super_key::is_super(value) && !native_shortcut::handles(value) && valid_shortcut(value)
 }
 
 // A global binding must not consume ordinary typing (including Shift + letter).
@@ -156,6 +177,36 @@ mod tests {
         cfg.enabled = false;
         cfg.shortcut = "Ctrl".into();
         assert!(!cfg.valid());
+    }
+    #[test]
+    fn translation_is_off_by_default_and_needs_its_own_plain_shortcut() {
+        let cfg = Settings::default();
+        assert!(cfg.translate_shortcut.is_empty() && cfg.translate_language == "en");
+        // Settings saved before translation existed load with it switched off.
+        let mut data = serde_json::to_value(&cfg).unwrap();
+        let fields = data.as_object_mut().unwrap();
+        fields.remove("translateShortcut");
+        fields.remove("translateLanguage");
+        let old: Settings = serde_json::from_value(data).unwrap();
+        assert!(old.valid() && old == cfg);
+
+        let with = |shortcut: &str, translate: &str, language: &str| Settings {
+            shortcut: shortcut.into(),
+            translate_shortcut: translate.into(),
+            translate_language: language.into(),
+            ..Settings::default()
+        };
+        assert!(with("Ctrl+Shift", "Ctrl+Alt+T", "vi").valid());
+        assert!(with("F8", "F9", "ru").valid());
+        assert!(with("", "F9", "ja").valid());
+        // The same key cannot do both, and hook-based keys stay with dictation.
+        assert!(!with("F9", "F9", "en").valid());
+        for translate in ["Ctrl+Shift", "SuperLeft", "ContextMenu", "T", "Escape"] {
+            assert!(!with("F8", translate, "en").valid(), "{translate}");
+        }
+        for language in ["", "ko", "xx"] {
+            assert!(!with("F8", "F9", language).valid(), "{language}");
+        }
     }
     #[test]
     fn old_presets_and_custom_bindings_load() {

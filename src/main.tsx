@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Conversation, languages } from "./Conversation";
 import { Overlay } from "./Overlay";
 import { keyLabels, ShortcutPicker } from "./ShortcutPicker";
 import { UpdateDialog } from "./UpdateDialog";
@@ -11,6 +13,7 @@ import {
   ChevronDown,
   Globe2,
   KeyRound,
+  Languages,
   Mic,
   ShieldCheck,
   Sparkles,
@@ -29,6 +32,8 @@ type Config = {
   englishMedicalTerms: boolean;
   enabled: boolean;
   prompt: string;
+  translateShortcut: string;
+  translateLanguage: string;
 };
 type Loaded = {
   version: string;
@@ -91,6 +96,15 @@ function Settings() {
       })
       .catch(() => warn("설정을 불러오지 못했습니다. 앱을 다시 시작하세요."));
   }, []);
+  useEffect(() => {
+    // The other person's language can also be changed in the conversation window.
+    const changed = listen<{ language: string }>("translation-changed", (e) => {
+      const translateLanguage = e.payload.language;
+      load((old) => old && { ...old, cfg: { ...old.cfg, translateLanguage } });
+      change((old) => old && { ...old, translateLanguage });
+    });
+    return () => void changed.then((off) => off());
+  }, []);
   if (!cfg || !initial)
     return <main role="status">{error || "설정을 불러오는 중…"}</main>;
   const update = (patch: Partial<Config>) => {
@@ -127,6 +141,11 @@ function Settings() {
   const missing = cfg.mic && !initial.devices.includes(cfg.mic);
   const displayedShortcut = cfg.shortcut;
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
+  const translateChanged =
+    cfg.translateShortcut !== initial.cfg.translateShortcut;
+  // The window can be opened once translation is saved and switched on.
+  const translateReady =
+    initial.cfg.enabled && !!initial.cfg.translateShortcut && !translateChanged;
   const winKey = displayedShortcut.startsWith("Super");
   return (
     <form onSubmit={submit}>
@@ -241,6 +260,7 @@ function Settings() {
           <section className="card">
             <ShortcutPicker
               value={cfg.shortcut}
+              other={cfg.translateShortcut}
               onChange={(shortcut) => update({ shortcut })}
             />
             {[
@@ -350,6 +370,89 @@ function Settings() {
               </>
             )}
           </section>
+          <section className="card translate-card">
+            <ShortcutPicker
+              id="translate-shortcut"
+              label="대화 번역 단축키"
+              placeholder="사용 안 함"
+              plain
+              value={cfg.translateShortcut}
+              other={cfg.shortcut}
+              onChange={(translateShortcut) => update({ translateShortcut })}
+            />
+            <div className="row">
+              <label htmlFor="translate-language">
+                <Languages />
+                상대 언어
+              </label>
+              <div className="select">
+                <select
+                  id="translate-language"
+                  value={cfg.translateLanguage}
+                  onChange={(e) =>
+                    update({ translateLanguage: e.target.value })
+                  }
+                >
+                  {Object.entries(languages).map(([code, { label }]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </div>
+            </div>
+            <p>
+              대화 번역 창에서 <strong>왼쪽 Ctrl</strong>은 한국어,{" "}
+              <strong>오른쪽 Ctrl</strong>은 상대 언어입니다. 한 번 누르고
+              말하면 말하는 동안 번역이 표시되고, 같은 키를 다시 누르면
+              마칩니다. 창 안의 버튼과 글자 입력으로도 번역할 수 있습니다.
+              <br />
+              위 번역 단축키는 다른 프로그램을 쓰는 중에도 작동합니다. 말을 마친
+              뒤 어느 언어인지 판별해 번역합니다.
+              <br />
+              실시간 번역은 분당 $0.034입니다. 원문 전사가 별도로 과금되면
+              합계는 분당 약 $0.051입니다. 대화는 앱에 저장하지 않습니다.
+              {!cfg.translateShortcut && (
+                <>
+                  <br />
+                  번역 단축키를 지정하고 저장하면 대화 번역이 켜집니다.
+                </>
+              )}
+              {cfg.translateShortcut && !cfg.enabled && (
+                <>
+                  <br />
+                  <span className="error">
+                    받아쓰기를 켜야 대화 번역도 작동합니다.
+                  </span>
+                </>
+              )}
+            </p>
+            {cfg.translateShortcut && (
+              <p className="translate-actions">
+                <button
+                  type="button"
+                  disabled={!translateReady}
+                  title={
+                    translateReady
+                      ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
+                      : "설정을 저장한 뒤에 열 수 있습니다."
+                  }
+                  onClick={() => void invoke("open_conversation")}
+                >
+                  <Languages />
+                  대화 번역 창 열기
+                </button>
+                <button
+                  type="button"
+                  className="shortcut-clear"
+                  onClick={() => update({ translateShortcut: "" })}
+                >
+                  대화 번역 사용 안 함
+                </button>
+              </p>
+            )}
+          </section>
           <section className="card">
             <label className="consent startup">
               <input
@@ -391,6 +494,12 @@ function Settings() {
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
+            ) : translateChanged ? (
+              cfg.translateShortcut ? (
+                "설정 저장을 누르면 대화 번역 단축키가 적용됩니다."
+              ) : (
+                "설정 저장을 누르면 대화 번역을 끕니다."
+              )
             ) : startupChanged ? (
               autostart
                 ? "저장하면 다음 로그인부터 VoiceType이 자동으로 실행됩니다."
@@ -427,6 +536,13 @@ function Settings() {
     </form>
   );
 }
+const view = getCurrentWindow().label;
 createRoot(document.getElementById("root")!).render(
-  getCurrentWindow().label === "overlay" ? <Overlay /> : <Settings />,
+  view === "overlay" ? (
+    <Overlay />
+  ) : view === "conversation" ? (
+    <Conversation />
+  ) : (
+    <Settings />
+  ),
 );

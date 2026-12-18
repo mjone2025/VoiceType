@@ -1,5 +1,5 @@
 {
   "identifier": "desktop",
-  "windows": ["main", "overlay"],
+  "windows": ["main", "overlay", "conversation"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }
