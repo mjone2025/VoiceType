@@ -40,13 +40,23 @@ enum Action {
     Cancel,
 }
 
+// A shortcut press made after the editor lost focus. It asks for the transcript
+// in the window that was in front at that moment, never in a later one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ask {
+    hwnd: usize,
+    // Counts the presses of one session, so a newer press replaces an older one.
+    press: u32,
+}
+
 struct Session {
     action: watch::Sender<Action>,
     down: bool,
     // The editor lost focus, so the transcript will be kept instead of typed.
     lost: bool,
-    // A press after that asks for the transcript in the field focused now.
-    again: bool,
+    again: Option<Ask>,
+    // The last press that the dictation itself bound to a field and answered.
+    served: u32,
 }
 impl Session {
     fn start() -> (Self, watch::Receiver<Action>) {
@@ -56,13 +66,15 @@ impl Session {
                 action,
                 down: true,
                 lost: false,
-                again: false,
+                again: None,
+                served: 0,
             },
             rx,
         )
     }
 
-    fn signal(&mut self, esc: bool, pressed: bool) {
+    // `hwnd` is the window in front when the key event arrived.
+    fn signal(&mut self, esc: bool, pressed: bool, hwnd: usize) {
         if esc {
             if pressed {
                 let _ = self.action.send(Action::Cancel);
@@ -76,10 +88,16 @@ impl Session {
         self.down = pressed;
         if pressed {
             if self.lost {
-                self.again = true;
+                let press = self.again.map_or(1, |ask| ask.press + 1);
+                self.again = Some(Ask { hwnd, press });
             }
             self.finish();
         }
+    }
+
+    // A press that the dictation has not answered yet.
+    fn unserved(&self) -> Option<Ask> {
+        self.again.filter(|ask| ask.press != self.served)
     }
 
     // The editor lost focus. Stop the microphone but let the transcript finish.
@@ -112,7 +130,59 @@ const KEEP: Duration = Duration::from_secs(30);
 // Only a transcript of which nothing reached a field can be typed again.
 // After a partial write a second attempt would repeat the first part.
 fn keepable(err: &str) -> bool {
-    err != platform::PARTIAL && err != platform::EMPTY
+    err != platform::PARTIAL && err != platform::EMPTY && err != CANCEL
+}
+
+// What happens to a finished transcript.
+#[derive(Debug, PartialEq)]
+enum Delivery {
+    // Typed, or failed in a way that must not be offered again.
+    Done(Result<()>),
+    // Nothing was typed. Keep the words and show this note.
+    Keep(&'static str),
+}
+// `original` is the field in which the dictation started. After a focus change
+// it is never typed into again: only a field bound by a later press is, and only
+// while that same field still has focus. `insert` performs that check.
+fn deliver<T>(
+    original: &T,
+    lost: bool,
+    asked: Option<Result<T>>,
+    insert: impl FnOnce(&T) -> Result<()>,
+) -> Delivery {
+    let result = match (lost, asked) {
+        (false, _) => insert(original),
+        (true, None) => return Delivery::Keep(KEPT),
+        (true, Some(Err(err))) => Err(err),
+        (true, Some(Ok(field))) => insert(&field),
+    };
+    match result {
+        Err(err) if keepable(err) => Delivery::Keep(keep_note(err)),
+        result => Delivery::Done(result),
+    }
+}
+
+// The session `id` has ended. Clear it unless a newer one already started:
+// `handle` stores a session and advances SESSION under the same lock.
+fn release(state: &mut State, current: u64, id: u64) {
+    if current == id {
+        state.active = None;
+    }
+}
+
+// After a dictation ended: a press that it did not answer itself asks for the
+// kept words at once. The session stays active while they are typed, so further
+// presses cannot start a recording. Otherwise the session ends here, and the
+// next press finds the kept words.
+fn take_asked(state: &mut State, current: u64, id: u64) -> Option<(Kept, usize)> {
+    let ask = state.active.as_ref().and_then(Session::unserved);
+    if current == id {
+        if let (Some(ask), true) = (ask, state.kept.is_some()) {
+            return state.kept.take().map(|kept| (kept, ask.hwnd));
+        }
+    }
+    release(state, current, id);
+    None
 }
 
 // Say why the words were not typed and what types them.
@@ -344,7 +414,7 @@ fn overlay(app: &AppHandle) {
 fn status(app: &AppHandle, phase: &str, text: &str) {
     let _ = app.emit_to("overlay", "status", json!({"phase":phase,"text":text}));
 }
-const CANCEL: &str = "취소했습니다.";
+const CANCEL: &str = platform::CANCELLED;
 // Shown beside a countdown, so these do not repeat how long the words are kept.
 const KEPT: &str = "입력 위치가 바뀌었습니다. 입력할 곳을 클릭하고 단축키를 누르세요.";
 const KEPT_HELD: &str = "키를 누르고 있어 입력하지 못했습니다. 키를 놓고 단축키를 다시 누르세요.";
@@ -431,6 +501,8 @@ async fn dictate(
     let capture = action.clone();
     let mut cancelled = action.clone();
     let lost = std::cell::Cell::new(false);
+    // The field that had focus when a shortcut press asked for the transcript.
+    let asked = std::cell::RefCell::new(None::<(u32, Result<platform::Target>)>);
     let usage = app.state::<usage::Meter>();
     let work = async {
         let (_, mut text) = tokio::try_join!(
@@ -458,20 +530,25 @@ async fn dictate(
         if *action.borrow_and_update() != Action::Finish || platform::escape_down() {
             return Err(CANCEL);
         }
-        let note = if lost.get() {
-            KEPT
-        } else {
-            match target.insert(&text, corrected) {
-                Err(err) if keepable(err) => keep_note(err),
-                result => {
-                    return result.map(|_| {
-                        if cfg.cleanup && !corrected {
-                            "문장교정 실패 · 원문을 입력했습니다."
-                        } else {
-                            ""
-                        }
-                    })
-                }
+        let bound = asked.borrow_mut().take().map(|(press, field)| {
+            // This press is answered here, whatever the outcome.
+            if let Some(session) = &mut app.state::<Shared>().lock().unwrap().active {
+                session.served = press;
+            }
+            field
+        });
+        let note = match deliver(&target, lost.get(), bound, |field| {
+            field.insert(&text, corrected)
+        }) {
+            Delivery::Keep(note) => note,
+            Delivery::Done(result) => {
+                return result.map(|_| {
+                    if cfg.cleanup && !corrected {
+                        "문장교정 실패 · 원문을 입력했습니다."
+                    } else {
+                        ""
+                    }
+                })
             }
         };
         // Never type into a different field. Keep the words for the next press.
@@ -494,6 +571,21 @@ async fn dictate(
         }
         status(app, "working", LOST);
         while !platform::escape_down() {
+            // Bind the field at the press, not when the transcript is ready: the
+            // user may click somewhere else in between.
+            let ask = app
+                .state::<Shared>()
+                .lock()
+                .unwrap()
+                .active
+                .as_ref()
+                .and_then(|session| session.again);
+            if let Some(ask) = ask {
+                let mut asked = asked.borrow_mut();
+                if asked.as_ref().is_none_or(|(press, _)| *press != ask.press) {
+                    *asked = Some((ask.press, platform::Target::new(ask.hwnd)));
+                }
+            }
             sleep(Duration::from_millis(30)).await;
         }
     };
@@ -505,17 +597,43 @@ async fn dictate(
     }
 }
 
-// Type a kept transcript into the field that is focused now. The same
-// password, read-only and focus checks apply as for a new dictation.
-fn retype(kept: &Kept, hwnd: usize) -> Result<()> {
-    let _com = platform::Com::init()?;
+// Type a kept transcript into the field that has focus at the shortcut press.
+// Bind that field first, then wait for the shortcut's own keys to be released:
+// a click elsewhere during the wait makes the insert refuse, and Esc deletes
+// the words until the moment they are typed.
+fn retype_with<T>(
+    bind: impl FnOnce() -> Result<T>,
+    mut keys_down: impl FnMut() -> bool,
+    mut escape: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+    insert: impl FnOnce(&T) -> Result<()>,
+) -> Result<()> {
+    let field = bind()?;
     for _ in 0..40 {
-        if !platform::modifiers_down() {
+        if escape() {
+            return Err(CANCEL);
+        }
+        if !keys_down() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(25));
+        pause();
     }
-    platform::Target::new(hwnd)?.insert(&kept.text, kept.corrected)
+    if escape() {
+        return Err(CANCEL);
+    }
+    insert(&field)
+}
+
+// The same password, read-only and focus checks apply as for a new dictation.
+fn retype(kept: &Kept, hwnd: usize) -> Result<()> {
+    let _com = platform::Com::init()?;
+    retype_with(
+        || platform::Target::new(hwnd),
+        platform::modifiers_down,
+        platform::escape_down,
+        || std::thread::sleep(Duration::from_millis(25)),
+        |field| field.insert(&kept.text, kept.corrected),
+    )
 }
 
 // Returns the note to show. A transcript that reached no field stays kept for
@@ -524,6 +642,7 @@ fn type_kept(app: &AppHandle, kept: Kept, hwnd: usize) -> &'static str {
     status(app, "working", RETYPING);
     match retype(&kept, hwnd) {
         Ok(()) => "",
+        Err(CANCEL) => DISCARDED,
         Err(err) if keepable(err) => {
             app.state::<Shared>().lock().unwrap().kept = Some(kept);
             keep_note(err)
@@ -536,7 +655,11 @@ fn type_kept(app: &AppHandle, kept: Kept, hwnd: usize) -> &'static str {
 // While a transcript is kept, count down and let Esc delete it.
 fn conclude(app: &AppHandle, id: u64, mut note: &'static str) {
     let state = app.state::<Shared>();
-    state.lock().unwrap().active = None;
+    release(
+        &mut state.lock().unwrap(),
+        SESSION.load(Ordering::SeqCst),
+        id,
+    );
     let mut shown = None;
     loop {
         let step = {
@@ -614,8 +737,8 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
     let mut s = state.lock().unwrap();
     if let Some(session) = &mut s.active {
         let queued = session.again;
-        session.signal(esc, pressed);
-        if session.again && !queued {
+        session.signal(esc, pressed, platform::foreground());
+        if session.again != queued {
             status(app, "working", QUEUED);
         }
         return;
@@ -670,20 +793,14 @@ fn handle(app: &AppHandle, esc: bool, pressed: bool) {
             Ok("") | Err(CANCEL) => "",
             Ok(s) | Err(s) => s,
         };
-        // A press while the transcript was finishing asked for it at once. Decide
-        // under one lock, so a later press finds either this session or the kept words.
-        let asked = {
-            let state = app.state::<Shared>();
-            let mut s = state.lock().unwrap();
-            if s.active.as_ref().is_some_and(|session| session.again) {
-                s.kept.take()
-            } else {
-                s.active = None;
-                None
-            }
-        };
-        if let Some(kept) = asked {
-            note = type_kept(&app, kept, platform::foreground());
+        // A press that arrived too late for the dictation to answer.
+        let asked = take_asked(
+            &mut app.state::<Shared>().lock().unwrap(),
+            SESSION.load(Ordering::SeqCst),
+            id,
+        );
+        if let Some((kept, hwnd)) = asked {
+            note = type_kept(&app, kept, hwnd);
         }
         conclude(&app, id, note);
     });
@@ -831,16 +948,16 @@ mod tests {
     #[test]
     fn recording_requires_a_distinct_second_press() {
         let (mut session, mut rx) = Session::start();
-        session.signal(false, true);
-        session.signal(true, false);
+        session.signal(false, true, 0);
+        session.signal(true, false, 0);
         assert_eq!(*rx.borrow(), Action::Recording);
-        session.signal(false, false);
-        session.signal(false, false);
+        session.signal(false, false, 0);
+        session.signal(false, false, 0);
         assert_eq!(*rx.borrow(), Action::Recording);
-        session.signal(false, true);
+        session.signal(false, true, 0);
         assert_eq!(*rx.borrow_and_update(), Action::Finish);
-        session.signal(false, false);
-        session.signal(false, true);
+        session.signal(false, false, 0);
+        session.signal(false, true, 0);
         assert!(!rx.has_changed().unwrap());
     }
     #[test]
@@ -848,17 +965,17 @@ mod tests {
         for early in [true, false] {
             let (mut session, rx) = Session::start();
             if early {
-                session.signal(true, true);
+                session.signal(true, true, 0);
             }
-            session.signal(false, false);
-            session.signal(false, true);
+            session.signal(false, false, 0);
+            session.signal(false, true, 0);
             if !early {
                 assert_eq!(*rx.borrow(), Action::Finish);
-                session.signal(true, true);
+                session.signal(true, true, 0);
             }
-            session.signal(true, false);
-            session.signal(false, false);
-            session.signal(false, true);
+            session.signal(true, false, 0);
+            session.signal(false, false, 0);
+            session.signal(false, true, 0);
             assert_eq!(*rx.borrow(), Action::Cancel);
         }
     }
@@ -869,32 +986,189 @@ mod tests {
         assert_eq!(*rx.borrow_and_update(), Action::Finish);
         session.finish();
         assert!(!rx.has_changed().unwrap());
-        session.signal(true, true);
+        session.signal(true, true, 0);
         session.finish();
         assert_eq!(*rx.borrow(), Action::Cancel);
     }
     #[test]
-    fn a_press_after_focus_loss_asks_for_the_transcript_but_never_restarts() {
+    fn a_press_after_focus_loss_asks_for_the_window_in_front_at_that_press() {
         // While the editor still has focus, extra presses during finishing do nothing.
         let (mut session, rx) = Session::start();
-        session.signal(false, false);
-        session.signal(false, true);
-        session.signal(false, false);
-        session.signal(false, true);
-        assert!(!session.again);
+        session.signal(false, false, 7);
+        session.signal(false, true, 7);
+        session.signal(false, false, 7);
+        session.signal(false, true, 7);
+        assert_eq!(session.again, None);
         assert_eq!(*rx.borrow(), Action::Finish);
 
         let (mut session, mut rx) = Session::start();
         session.lose();
         assert_eq!(*rx.borrow_and_update(), Action::Finish);
         // The key that started the dictation is still down: releasing it is not a press.
-        session.signal(false, false);
-        assert!(!session.again);
-        session.signal(false, true);
-        assert!(session.again);
+        session.signal(false, false, 7);
+        assert_eq!(session.unserved(), None);
+        session.signal(false, true, 7);
+        assert_eq!(session.unserved(), Some(Ask { hwnd: 7, press: 1 }));
         assert!(!rx.has_changed().unwrap());
-        session.signal(true, true);
+        // A press in another window replaces the earlier one. An answered press is not repeated.
+        session.signal(false, false, 9);
+        session.signal(false, true, 9);
+        assert_eq!(session.unserved(), Some(Ask { hwnd: 9, press: 2 }));
+        session.served = 2;
+        assert_eq!(session.unserved(), None);
+        session.signal(true, true, 9);
         assert_eq!(*rx.borrow(), Action::Cancel);
+    }
+    #[test]
+    fn a_transcript_goes_only_to_the_field_bound_at_the_press() {
+        use std::cell::RefCell;
+        // Fields are numbers here. `focused` is the one that has focus when typing starts.
+        let typed = RefCell::new(Vec::new());
+        let insert_while = |focused: u8| {
+            let typed = &typed;
+            move |field: &u8| {
+                if *field != focused {
+                    return Err(platform::CHANGED);
+                }
+                typed.borrow_mut().push(*field);
+                Ok(())
+            }
+        };
+        // Focus never left: the original field.
+        assert_eq!(
+            deliver(&1, false, None, insert_while(1)),
+            Delivery::Done(Ok(()))
+        );
+        // Focus left and nobody pressed: keep, even if focus is back on the original field.
+        assert_eq!(
+            deliver(&1, true, None, insert_while(1)),
+            Delivery::Keep(KEPT)
+        );
+        // Pressed in field 2 and still there when the transcript is ready.
+        assert_eq!(
+            deliver(&1, true, Some(Ok(2)), insert_while(2)),
+            Delivery::Done(Ok(()))
+        );
+        assert_eq!(*typed.borrow(), [1, 2]);
+        // Pressed in field 2, then clicked field 3 before the transcript was ready:
+        // nothing is typed anywhere and the words are kept.
+        assert_eq!(
+            deliver(&1, true, Some(Ok(2)), insert_while(3)),
+            Delivery::Keep(KEPT)
+        );
+        // Pressed where typing is not allowed, such as a password field.
+        assert_eq!(
+            deliver(&1, true, Some(Err("암호란")), insert_while(1)),
+            Delivery::Keep(KEPT_ELSEWHERE)
+        );
+        assert_eq!(*typed.borrow(), [1, 2]);
+        // A partial write and Esc are final: never kept for another attempt.
+        for err in [platform::PARTIAL, CANCEL] {
+            assert_eq!(
+                deliver(&1, true, Some(Ok(2)), |_| Err(err)),
+                Delivery::Done(Err(err))
+            );
+        }
+    }
+    #[test]
+    fn retyping_binds_the_field_first_and_escape_cancels_until_it_types() {
+        use std::cell::{Cell, RefCell};
+        let log = RefCell::new(Vec::new());
+        // `held` polls report the shortcut keys as down. Esc goes down at poll `esc_at`.
+        let run = |held: u32, esc_at: Option<u32>, bind: Result<u8>| {
+            log.borrow_mut().clear();
+            let (keys, escapes) = (Cell::new(0), Cell::new(0));
+            retype_with(
+                || {
+                    log.borrow_mut().push("bind");
+                    bind
+                },
+                || {
+                    keys.set(keys.get() + 1);
+                    keys.get() <= held
+                },
+                || {
+                    escapes.set(escapes.get() + 1);
+                    esc_at.is_some_and(|at| escapes.get() >= at)
+                },
+                || log.borrow_mut().push("wait"),
+                |_| {
+                    log.borrow_mut().push("insert");
+                    Ok(())
+                },
+            )
+        };
+        // The field is bound before the wait for the keys, and typed into afterwards.
+        assert_eq!(run(2, None, Ok(1)), Ok(()));
+        assert_eq!(*log.borrow(), ["bind", "wait", "wait", "insert"]);
+        // Nowhere to type: no waiting and no typing.
+        assert_eq!(run(2, None, Err(platform::CHANGED)), Err(platform::CHANGED));
+        assert_eq!(*log.borrow(), ["bind"]);
+        // Esc while the keys are still held, and Esc after they were released.
+        assert_eq!(run(5, Some(3), Ok(1)), Err(CANCEL));
+        assert_eq!(*log.borrow(), ["bind", "wait", "wait"]);
+        assert_eq!(run(0, Some(2), Ok(1)), Err(CANCEL));
+        assert_eq!(*log.borrow(), ["bind"]);
+        // Keys that are never released do not block forever. The insert then refuses.
+        assert_eq!(run(u32::MAX, None, Ok(1)), Ok(()));
+        assert_eq!(log.borrow().len(), 42);
+    }
+    #[test]
+    fn an_ended_session_never_clears_a_newer_one() {
+        let kept = || Kept {
+            text: "방금 내용".into(),
+            corrected: true,
+            at: std::time::Instant::now(),
+        };
+        // A session that lost focus, with or without a press in window 7 afterwards.
+        let lost = |pressed: bool, kept: Option<Kept>| {
+            let (mut session, _rx) = Session::start();
+            session.lose();
+            if pressed {
+                session.signal(false, false, 7);
+                session.signal(false, true, 7);
+            }
+            State {
+                active: Some(session),
+                kept,
+                ..Default::default()
+            }
+        };
+        // Session 1 ended, then session 2 started before session 1 finished cleaning up.
+        let mut state = State {
+            active: Some(Session::start().0),
+            ..Default::default()
+        };
+        release(&mut state, 2, 1);
+        assert!(state.active.is_some());
+        assert!(take_asked(&mut state, 2, 1).is_none());
+        assert!(state.active.is_some());
+        release(&mut state, 2, 2);
+        assert!(state.active.is_none());
+
+        // No press after the focus change: the session ends and the words stay kept.
+        let mut state = lost(false, Some(kept()));
+        assert!(take_asked(&mut state, 1, 1).is_none());
+        assert!(state.active.is_none() && state.kept.is_some());
+
+        // A press that the dictation did not answer: type the kept words in that
+        // window, and hold the session so another press cannot start a recording.
+        let mut state = lost(true, Some(kept()));
+        let (words, hwnd) = take_asked(&mut state, 1, 1).unwrap();
+        assert_eq!((words.text.as_str(), hwnd), ("방금 내용", 7));
+        assert!(state.active.is_some() && state.kept.is_none());
+
+        // The dictation answered that press itself and kept the words again
+        // because the field had changed: do not type them a second time.
+        let mut state = lost(true, Some(kept()));
+        state.active.as_mut().unwrap().served = 1;
+        assert!(take_asked(&mut state, 1, 1).is_none());
+        assert!(state.active.is_none() && state.kept.is_some());
+
+        // A press with nothing kept, for example after Esc: nothing to type.
+        let mut state = lost(true, None);
+        assert!(take_asked(&mut state, 1, 1).is_none());
+        assert!(state.active.is_none());
     }
     #[test]
     fn only_a_transcript_that_reached_no_field_is_kept() {
@@ -907,6 +1181,7 @@ mod tests {
         }
         assert!(!keepable(platform::PARTIAL));
         assert!(!keepable(platform::EMPTY));
+        assert!(!keepable(CANCEL));
         assert_eq!(keep_note(platform::CHANGED), KEPT);
         assert_eq!(keep_note(platform::HELD), KEPT_HELD);
         assert_eq!(keep_note("이 창에 입력할 수 없습니다."), KEPT_ELSEWHERE);
