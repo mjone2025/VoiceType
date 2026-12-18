@@ -22,7 +22,7 @@
 
 [API 키 발급하기](https://platform.openai.com/api-keys) · [발급 방법과 크레딧 신청 안내](docs/openai.md)
 
-1. VoiceType을 설치하고 실행합니다.
+1. 내려받은 `.exe` 파일을 실행해 설치한 뒤 시작 메뉴에서 **VoiceType**을 엽니다. [설치 안내](docs/install.md#처음-설치하기)
 2. **OpenAI API 키** 칸에 키를 붙여넣습니다.
 3. **받아쓰기 사용**을 켜고 **직접 설정**을 누릅니다.
 4. 단축키를 지정하고 **설정 저장**을 누릅니다.
