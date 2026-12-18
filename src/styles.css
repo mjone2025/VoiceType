@@ -660,6 +660,25 @@ button:disabled {
 .translate-card .row:last-of-type {
   margin-bottom: 4px;
 }
+.translate-card .translate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.translate-card .translate-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+.translate-card .translate-actions svg {
+  width: 16px;
+  height: 16px;
+}
+.translate-card > p strong {
+  color: #172d2b;
+}
 .translate-card .shortcut-clear {
   padding: 7px 12px;
   background: white;
@@ -694,6 +713,42 @@ button:disabled {
 .talk-head .pair {
   margin-left: auto;
   font-weight: 600;
+  white-space: nowrap;
+}
+.talk-head h1 {
+  white-space: nowrap;
+}
+.talk-size {
+  display: flex;
+}
+.talk-head .icon {
+  color: #3d524c;
+  padding: 7px;
+}
+.talk-head .icon svg {
+  width: 20px;
+  height: 20px;
+}
+.talk-head .icon:disabled {
+  background: transparent;
+  color: #b3c0bb;
+}
+.talk-head .talk-clear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #884235;
+}
+/* Asked once more, because a cleared conversation cannot come back. */
+.talk-head .talk-clear.confirming {
+  padding: 7px 12px;
+  background: #aa341a;
+  color: white;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.talk-head .talk-clear.confirming:enabled:hover {
+  background: #8a2912;
 }
 .talk-head .select {
   width: 210px;
@@ -749,8 +804,48 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 24px;
   margin-bottom: 3px;
   white-space: normal;
+}
+.turn-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.turn-action svg {
+  width: 14px;
+  height: 14px;
+}
+.turn-action.retry {
+  margin: 8px 0 0;
+  display: flex;
+  padding: 6px 12px;
+  border-color: #c9937f;
+  background: white;
+  color: #8a2912;
+  font-size: 13px;
+}
+@media (hover: hover) {
+  .turn-action:enabled:hover {
+    background: #17302b14;
+    color: #172d2b;
+  }
+  .turn-action.retry:enabled:hover {
+    background: #fcece9;
+    color: #8a2912;
+  }
+  .talk-head .icon:enabled:hover {
+    background: #eef4f0;
+  }
 }
 .turn-label .interim {
   font-size: 12px;
@@ -775,12 +870,12 @@ button:disabled {
   color: #23537c;
 }
 .turns .said {
-  font-size: 15px;
+  font-size: calc(15px * (1 + (var(--talk-scale, 1) - 1) / 2));
   color: var(--muted);
 }
 .turns .means {
   margin-top: 6px;
-  font-size: clamp(21px, 3vw, 28px);
+  font-size: calc(clamp(21px, 3vw, 28px) * var(--talk-scale, 1));
   line-height: 1.4;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -811,8 +906,40 @@ button:disabled {
   font-size: 20px;
   color: #172d2b;
 }
-.talk-empty [lang] {
+.talk-empty .talk-guide {
   margin-top: 10px;
+}
+.talk-empty .talk-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: #172d2b;
+  font-weight: 600;
+}
+.talk-empty .talk-keys i {
+  width: 18px;
+}
+.talk-empty kbd {
+  background: white;
+  border: 1px solid #a8bbb3;
+  box-shadow: 0 2px #c4d2cc;
+  font-size: 13px;
+  padding: 3px 9px;
+}
+.talk-empty button {
+  margin-top: 12px;
+}
+/* Ctrl reaches this window only while it has the keyboard focus. */
+.talk[data-focused="false"] .speaker kbd,
+.talk[data-focused="false"] .talk-keys kbd {
+  opacity: 0.45;
+}
+.talk-foot .talk-focus {
+  color: #78511b;
+  font-weight: 600;
 }
 .talk-tools {
   flex: none;
@@ -836,9 +963,8 @@ button:disabled {
   border-radius: 13px;
 }
 .speaker b {
-  margin-left: 5px;
-  font-weight: 500;
-  font-size: 14px;
+  font-weight: 700;
+  font-size: 18px;
 }
 .speaker[data-held="true"]:enabled {
   outline: 3px solid #0b7660;
@@ -966,6 +1092,10 @@ button:disabled {
 .talk-foot small {
   color: #a9f4cf;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.talk-foot .heard b {
+  color: #a9f4cf;
 }
 @media (max-width: 660px), (max-height: 500px) {
   .talk-head {
@@ -1002,14 +1132,20 @@ button:disabled {
     padding: 6px;
     min-height: 42px;
   }
-  .speaker b { font-size: 13px; margin-left: 2px; }
+  .speaker b { font-size: 15px; }
+  .talk-head h1 { display: none; }
+  .talk-head .icon { padding: 5px; }
+  .talk-foot .heard { font-size: 15px; }
+  /* The prompt to speak matters more than the direction when space is short. */
+  .talk-foot .heard .way { display: none; }
   .speaker kbd { margin-left: 0; padding: 1px 4px; font-size: 11px; }
   .talk-compose { margin-top: 7px; padding: 4px; }
   .talk-compose textarea { font-size: 14px; }
   .turns { padding: 8px 12px 2px; gap: 6px; }
   .talk-empty { font-size: 13px; }
   .talk-empty strong { font-size: 16px; }
-  .talk-empty [lang] { margin-top: 2px; }
+  .talk-empty .talk-guide { margin-top: 2px; }
+  .talk-empty .talk-keys { margin-top: 5px; }
 }
 @media (max-width: 610px) {
   main,

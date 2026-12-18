@@ -143,6 +143,9 @@ function Settings() {
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
   const translateChanged =
     cfg.translateShortcut !== initial.cfg.translateShortcut;
+  // The window can be opened once translation is saved and switched on.
+  const translateReady =
+    initial.cfg.enabled && !!initial.cfg.translateShortcut && !translateChanged;
   const winKey = displayedShortcut.startsWith("Super");
   return (
     <form onSubmit={submit}>
@@ -400,12 +403,22 @@ function Settings() {
               </div>
             </div>
             <p>
-              번역창에서 왼쪽 Ctrl은 진료실, 오른쪽 Ctrl은 환자입니다.
-              한 번 누르면 실시간으로 번역하고 같은 키를 다시 누르면 마칩니다.
-              별도로 지정한 번역 단축키는 말을 마친 뒤 언어를 판별해 번역합니다.
+              대화 번역 창에서 <strong>왼쪽 Ctrl</strong>은 한국어,{" "}
+              <strong>오른쪽 Ctrl</strong>은 상대 언어입니다. 한 번 누르고
+              말하면 말하는 동안 번역이 표시되고, 같은 키를 다시 누르면
+              마칩니다. 창 안의 버튼과 글자 입력으로도 번역할 수 있습니다.
+              <br />
+              위 번역 단축키는 다른 프로그램을 쓰는 중에도 작동합니다. 말을 마친
+              뒤 어느 언어인지 판별해 번역합니다.
               <br />
               실시간 번역은 분당 $0.034입니다. 원문 전사가 별도로 과금되면
               합계는 분당 약 $0.051입니다. 대화는 앱에 저장하지 않습니다.
+              {!cfg.translateShortcut && (
+                <>
+                  <br />
+                  번역 단축키를 지정하고 저장하면 대화 번역이 켜집니다.
+                </>
+              )}
               {cfg.translateShortcut && !cfg.enabled && (
                 <>
                   <br />
@@ -416,7 +429,20 @@ function Settings() {
               )}
             </p>
             {cfg.translateShortcut && (
-              <p>
+              <p className="translate-actions">
+                <button
+                  type="button"
+                  disabled={!translateReady}
+                  title={
+                    translateReady
+                      ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
+                      : "설정을 저장한 뒤에 열 수 있습니다."
+                  }
+                  onClick={() => void invoke("open_conversation")}
+                >
+                  <Languages />
+                  대화 번역 창 열기
+                </button>
                 <button
                   type="button"
                   className="shortcut-clear"

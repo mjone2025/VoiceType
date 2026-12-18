@@ -453,10 +453,20 @@ fn save(
     s.warning.clear();
     if translate {
         // Have the window ready before the first press.
-        conversation(&app, false);
+        conversation(&app, Show::Ready);
     }
     announce(&app, &s.cfg);
     Ok(())
+}
+
+// The settings window opens the conversation window, and the other way round.
+#[tauri::command]
+fn open_conversation(app: AppHandle) {
+    conversation(&app, Show::Focused);
+}
+#[tauri::command]
+fn open_settings(app: AppHandle) {
+    show_settings(&app);
 }
 
 // The conversation window asks which shortcut and language are in use.
@@ -532,20 +542,36 @@ fn say(app: &AppHandle, window: &str, phase: &str, text: &str) {
 fn status(app: &AppHandle, phase: &str, text: &str) {
     say(app, OVERLAY, phase, text);
 }
-// Build the conversation window if it is missing and, with `show`, bring it to
-// the front without taking the keyboard focus. Building a window on the main
-// thread can deadlock on Windows, so that happens on a thread of its own.
-fn conversation(app: &AppHandle, show: bool) {
-    let reveal = |w: &tauri::WebviewWindow| {
+// How the conversation window is brought up.
+#[derive(Clone, Copy, PartialEq)]
+enum Show {
+    // Only build it, so it is ready before the first use.
+    Ready,
+    // In front, without taking the keyboard focus from the field in use.
+    Quiet,
+    // In front with the keyboard focus, when the user asked for the window:
+    // its left and right Ctrl keys only work while it has the focus.
+    Focused,
+}
+
+// Build the conversation window if it is missing, then show it as asked.
+// Building a window on the main thread can deadlock on Windows, so that
+// happens on a thread of its own.
+fn conversation(app: &AppHandle, show: Show) {
+    let reveal = move |w: &tauri::WebviewWindow| {
+        if show == Show::Ready {
+            return;
+        }
         if w.is_minimized().unwrap_or(false) {
             let _ = w.unminimize();
         }
         platform::overlay_visible(w, true);
+        if show == Show::Focused {
+            let _ = w.set_focus();
+        }
     };
     if let Some(w) = app.get_webview_window(TALK) {
-        if show {
-            reveal(&w);
-        }
+        reveal(&w);
         return;
     }
     let app = app.clone();
@@ -556,7 +582,7 @@ fn conversation(app: &AppHandle, show: bool) {
                 .and_then(|builder| builder.build())
                 .ok()
         });
-        if let (Some(w), true) = (built, show) {
+        if let Some(w) = built {
             reveal(&w);
         }
     });
@@ -1166,7 +1192,7 @@ fn launch_turn(
         return Err(ESC_BUSY);
     }
     if typed.is_none() {
-        conversation(&app, true);
+        conversation(&app, Show::Quiet);
         let _ = app.emit_to(
             TALK,
             "status",
@@ -1341,7 +1367,7 @@ fn press(app: &AppHandle, job: Job, esc: bool, pressed: bool) {
         let id = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
         drop(s);
         if let Err(err) = launch_turn(app, cfg, id, rx, None, Speaker::Auto) {
-            conversation(app, true);
+            conversation(app, Show::Quiet);
             say(app, TALK, "note", err);
         }
         return;
@@ -1421,6 +1447,8 @@ fn main() {
             shortcut_capture,
             translation,
             translate_language,
+            open_conversation,
+            open_settings,
             clear_translations,
             translate_text,
             conversation_mic,
@@ -1509,7 +1537,7 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "settings" => show_settings(app),
-                    TALK => conversation(app, true),
+                    TALK => conversation(app, Show::Focused),
                     "quit" => app.exit(0),
                     _ => {}
                 })
