@@ -8,10 +8,12 @@ import { Overlay } from "./Overlay";
 import { keyLabels, ShortcutPicker } from "./ShortcutPicker";
 import { UpdateDialog } from "./UpdateDialog";
 import { UsageSummary } from "./UsageSummary";
+import { TALK_KEYS, talkKeyName } from "./talkKeys";
 import {
   Check,
   ChevronDown,
   Globe2,
+  Keyboard,
   KeyRound,
   Languages,
   Mic,
@@ -34,6 +36,8 @@ type Config = {
   prompt: string;
   translateShortcut: string;
   translateLanguage: string;
+  staffKey: string;
+  patientKey: string;
 };
 type Loaded = {
   version: string;
@@ -402,9 +406,44 @@ function Settings() {
                 <ChevronDown />
               </div>
             </div>
+            {(
+              [
+                ["staffKey", "한국어 말하기 키", "patientKey"],
+                ["patientKey", "상대 언어 말하기 키", "staffKey"],
+              ] as const
+            ).map(([id, title, pair]) => (
+              <div className="row" key={id}>
+                <label htmlFor={id}>
+                  <Keyboard />
+                  {title}
+                </label>
+                <div className="select">
+                  <select
+                    id={id}
+                    value={cfg[id]}
+                    onChange={(e) => update({ [id]: e.target.value })}
+                  >
+                    {Object.entries(TALK_KEYS)
+                      .filter(
+                        ([code]) =>
+                          code === cfg[id] ||
+                          (code !== cfg[pair] &&
+                            code !== cfg.shortcut &&
+                            code !== cfg.translateShortcut),
+                      )
+                      .map(([code, name]) => (
+                        <option key={code} value={code}>
+                          {name}
+                        </option>
+                      ))}
+                  </select>
+                  <ChevronDown />
+                </div>
+              </div>
+            ))}
             <p>
-              대화 번역 창에서 <strong>왼쪽 Ctrl</strong>은 한국어,{" "}
-              <strong>오른쪽 Ctrl</strong>은 상대 언어입니다. 한 번 누르고
+              대화 번역 창에서 <strong>{talkKeyName(cfg.staffKey)}</strong> 키는 한국어,{" "}
+              <strong>{talkKeyName(cfg.patientKey)}</strong> 키는 상대 언어입니다. 한 번 누르고
               말하면 말하는 동안 번역이 표시되고, 같은 키를 다시 누르면
               마칩니다. 창 안의 버튼과 글자 입력으로도 번역할 수 있습니다.
               <br />

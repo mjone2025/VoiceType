@@ -20,6 +20,13 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import {
+  DEFAULT_PATIENT_KEY,
+  DEFAULT_STAFF_KEY,
+  otherModifier,
+  talkKeyName,
+  talkKeyOf,
+} from "./talkKeys";
 
 // The other person's language, with a notice they can read themselves.
 export const languages: Record<
@@ -89,7 +96,7 @@ type TurnEvent = Partial<Turn> & {
 };
 type Speaker = "staff" | "patient" | "auto";
 type Status = { phase: "live" | "working" | "note"; text: string; speaker?: Speaker };
-type Translation = { shortcut: string; language: string };
+type Translation = { shortcut: string; language: string; staffKey?: string; patientKey?: string };
 const SHOWN = 50;
 
 // Only a start event can create a bubble. After clear/cancel, late deltas
@@ -191,23 +198,30 @@ function savedSize() {
 // This listener only runs inside the focused conversation WebView.
 // Keep the physical side until release. A chord, click, scroll, or leaving
 // the window cancels the tap without suppressing normal keyboard actions.
-function watchCtrl(tap: (side: Speaker) => void, show: (side: Speaker | null) => void) {
+function watchKeys(
+  keys: () => { staff: string; patient: string },
+  tap: (side: Speaker) => void,
+  show: (side: Speaker | null) => void,
+) {
   let held: Speaker | null = null;
   let pointer = false;
   const reset = () => {
     held = null;
     show(null);
   };
-  const side = (e: KeyboardEvent) => {
-    // ControlRight is also sent by Korean layouts that map the key to Hanja.
-    if (e.code === "ControlRight" || (e.key === "Control" && e.location === 2)) return "patient";
-    if (e.code === "ControlLeft" || (e.key === "Control" && e.location === 1)) return "staff";
-    return null;
+  const side = (e: KeyboardEvent): Speaker | null => {
+    const code = talkKeyOf(e);
+    if (!code) return null;
+    const { staff, patient } = keys();
+    return code === staff ? "staff" : code === patient ? "patient" : null;
   };
   const down = (e: KeyboardEvent) => {
     const key = side(e);
+    // A function key chosen for talking must not also reload or open help.
+    if (key && /^F\d/.test(e.code)) e.preventDefault();
     if (e.repeat && key && held === key) return;
-    if (!key || pointer || held || e.repeat || e.shiftKey || e.metaKey || e.altKey) {
+    const code = talkKeyOf(e) ?? "";
+    if (!key || pointer || held || e.repeat || otherModifier(e, code)) {
       reset();
       return;
     }
@@ -218,7 +232,7 @@ function watchCtrl(tap: (side: Speaker) => void, show: (side: Speaker | null) =>
   const up = (e: KeyboardEvent) => {
     const key = held;
     reset();
-    if (key && key === side(e) && !e.altKey && !e.metaKey && !e.shiftKey) tap(key);
+    if (key && key === side(e) && !otherModifier(e, talkKeyOf(e) ?? "")) tap(key);
   };
   const press = () => { pointer = true; reset(); };
   const release = () => { pointer = false; reset(); };
@@ -251,7 +265,7 @@ export function Conversation() {
   const [active, setActive] = useState<Speaker>("auto");
   const [held, setHeld] = useState<Speaker | null>(null);
   const [pending, setPending] = useState(false);
-  // Ctrl only reaches this window while it has the keyboard focus.
+  // The talk keys only reach this window while it has the keyboard focus.
   const [focused, setFocused] = useState(document.hasFocus());
   const [size, setSize] = useState(savedSize);
   const [seconds, tick] = useState(0);
@@ -262,6 +276,13 @@ export function Conversation() {
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLLIElement>(null);
   const other = languages[use.language] ?? languages.en;
+  const staffKey = talkKeyName(use.staffKey || DEFAULT_STAFF_KEY);
+  const patientKey = talkKeyName(use.patientKey || DEFAULT_PATIENT_KEY);
+  const keys = useRef({ staff: DEFAULT_STAFF_KEY, patient: DEFAULT_PATIENT_KEY });
+  keys.current = {
+    staff: use.staffKey || DEFAULT_STAFF_KEY,
+    patient: use.patientKey || DEFAULT_PATIENT_KEY,
+  };
   const live = status.phase === "live";
   const busy = live || status.phase === "working" || pending;
   const enabled = !!use.shortcut;
@@ -337,7 +358,7 @@ export function Conversation() {
   });
 
   useEffect(() => {
-    const unwatch = watchCtrl(tap, setHeld);
+    const unwatch = watchKeys(() => keys.current, tap, setHeld);
     const events = [
       listen<Status>("status", (e) => {
         const next = e.payload;
@@ -390,7 +411,7 @@ export function Conversation() {
   function mic(side: "staff" | "patient") {
     const staff = side === "staff";
     const recording = live && active === side;
-    const shortcut = staff ? "왼쪽 Ctrl" : "오른쪽 Ctrl";
+    const shortcut = staff ? staffKey : patientKey;
     const language = staff ? "한국어" : other.native;
     return (
       <button
@@ -402,8 +423,8 @@ export function Conversation() {
         aria-label={`${language} ${recording ? "말하기 종료" : "말하기"} · ${shortcut}`}
         title={
           focused
-            ? `${shortcut}을 한 번 눌러 시작하고 다시 눌러 마칩니다.`
-            : "이 창을 한 번 클릭한 뒤에 Ctrl 키가 작동합니다."
+            ? `${shortcut} 키를 한 번 눌러 시작하고 다시 눌러 마칩니다.`
+            : `이 창을 한 번 클릭한 뒤에 ${shortcut} 키가 작동합니다.`
         }
         onClick={() => speak(side)}
       >
@@ -503,9 +524,9 @@ export function Conversation() {
                 <strong>말할 사람의 언어 버튼을 누르고 말하세요.</strong>
                 <span>말하는 동안 번역이 표시됩니다. 같은 버튼을 다시 눌러 마치세요.</span>
                 <span className="talk-keys">
-                  <kbd>왼쪽 Ctrl</kbd> 한국어
+                  <kbd>{staffKey}</kbd> 한국어
                   <i aria-hidden />
-                  <kbd>오른쪽 Ctrl</kbd> <span lang={use.language}>{other.native}</span>
+                  <kbd>{patientKey}</kbd> <span lang={use.language}>{other.native}</span>
                 </span>
                 <span className="talk-guide" lang={use.language}>{other.guide}</span>
               </>
@@ -569,7 +590,7 @@ export function Conversation() {
             </span>
           ) : enabled && !focused ? (
             <span className="talk-focus">
-              Ctrl 키로 말하려면 이 창을 한 번 클릭하세요.
+              {staffKey}·{patientKey} 키로 말하려면 이 창을 한 번 클릭하세요.
             </span>
           ) : (
             <span>OpenAI로 전송됩니다. 개인정보는 제외하세요.</span>

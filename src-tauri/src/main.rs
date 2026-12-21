@@ -476,6 +476,8 @@ fn translation(state: tauri::State<'_, Shared>) -> Value {
     json!({
         "shortcut": if s.cfg.enabled { s.cfg.translate_shortcut.as_str() } else { "" },
         "language": s.cfg.translate_language,
+        "staffKey": s.cfg.staff_key,
+        "patientKey": s.cfg.patient_key,
     })
 }
 
@@ -592,6 +594,8 @@ fn announce(app: &AppHandle, cfg: &Settings) {
     let translation = json!({
         "shortcut": if cfg.enabled { cfg.translate_shortcut.as_str() } else { "" },
         "language": cfg.translate_language,
+        "staffKey": cfg.staff_key,
+        "patientKey": cfg.patient_key,
     });
     for window in ["main", TALK] {
         let _ = app.emit_to(window, "translation-changed", &translation);
@@ -1591,6 +1595,8 @@ mod tests {
         expected["englishMedicalTerms"] = json!(false);
         expected["translateShortcut"] = json!("");
         expected["translateLanguage"] = json!("en");
+        expected["staffKey"] = json!("ShiftLeft");
+        expected["patientKey"] = json!("ShiftRight");
         assert_eq!(serde_json::to_value(state.cfg).unwrap(), expected);
     }
 

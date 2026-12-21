@@ -34,10 +34,29 @@ pub struct Settings {
     // The language of the person who does not speak Korean.
     #[serde(default = "default_translate_language")]
     pub translate_language: String,
+    // Keys that start speaking inside the conversation window: Korean, then the other language.
+    #[serde(default = "default_staff_key")]
+    pub staff_key: String,
+    #[serde(default = "default_patient_key")]
+    pub patient_key: String,
 }
 
 fn default_english_dev_terms() -> bool {
     true
+}
+fn default_staff_key() -> String {
+    "ShiftLeft".into()
+}
+fn default_patient_key() -> String {
+    "ShiftRight".into()
+}
+// Talk keys by KeyboardEvent.code. Keep in step with TALK_KEYS in src/talkKeys.ts.
+pub fn valid_talk_key(code: &str) -> bool {
+    matches!(code, "ShiftLeft" | "ShiftRight" | "ControlLeft" | "ControlRight")
+        || code
+            .strip_prefix('F')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=11).contains(&n) && code == format!("F{n}"))
 }
 fn default_translate_language() -> String {
     translate::DEFAULT_LANGUAGE.into()
@@ -57,6 +76,8 @@ impl Default for Settings {
             enabled: false,
             translate_shortcut: String::new(),
             translate_language: default_translate_language(),
+            staff_key: default_staff_key(),
+            patient_key: default_patient_key(),
         }
     }
 }
@@ -70,6 +91,13 @@ impl Settings {
                 || (valid_translate_shortcut(&self.translate_shortcut)
                     && self.translate_shortcut != self.shortcut))
             && translate::supports(&self.translate_language)
+            && valid_talk_key(&self.staff_key)
+            && valid_talk_key(&self.patient_key)
+            && self.staff_key != self.patient_key
+            // A function key bound as a global shortcut would fire that shortcut too.
+            && ![&self.shortcut, &self.translate_shortcut]
+                .iter()
+                .any(|s| **s == self.staff_key || **s == self.patient_key)
     }
 }
 
@@ -207,6 +235,32 @@ mod tests {
         for language in ["", "ko", "xx"] {
             assert!(!with("F8", "F9", language).valid(), "{language}");
         }
+    }
+    #[test]
+    fn talk_keys_default_to_left_and_right_shift_and_must_differ() {
+        let cfg = Settings::default();
+        assert_eq!((cfg.staff_key.as_str(), cfg.patient_key.as_str()), ("ShiftLeft", "ShiftRight"));
+        let mut data = serde_json::to_value(&cfg).unwrap();
+        let fields = data.as_object_mut().unwrap();
+        fields.remove("staffKey");
+        fields.remove("patientKey");
+        let old: Settings = serde_json::from_value(data).unwrap();
+        assert!(old.valid() && old == cfg);
+
+        let with = |staff: &str, patient: &str, shortcut: &str| Settings {
+            staff_key: staff.into(),
+            patient_key: patient.into(),
+            shortcut: shortcut.into(),
+            ..Settings::default()
+        };
+        assert!(with("ControlLeft", "ControlRight", "").valid());
+        assert!(with("F2", "F11", "Ctrl+Shift").valid());
+        assert!(!with("ShiftLeft", "ShiftLeft", "").valid());
+        for key in ["", "F12", "F0", "F01", "AltRight", "KeyA", "Space", "Escape"] {
+            assert!(!with(key, "ShiftRight", "").valid(), "{key}");
+        }
+        // A key that is already a global shortcut cannot also be a talk key.
+        assert!(!with("F8", "ShiftRight", "F8").valid());
     }
     #[test]
     fn old_presets_and_custom_bindings_load() {
