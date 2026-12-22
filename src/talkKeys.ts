@@ -22,8 +22,10 @@ export function talkKeyOf(e: KeyboardEvent): string | null {
   // Korean layouts can report the right Ctrl key as HanjaMode.
   if (e.code === "ControlRight" || (e.key === "Control" && e.location === 2)) return "ControlRight";
   if (e.code === "ControlLeft" || (e.key === "Control" && e.location === 1)) return "ControlLeft";
-  if (e.code === "ShiftRight" || (e.key === "Shift" && e.location === 2)) return "ShiftRight";
   if (e.code === "ShiftLeft" || (e.key === "Shift" && e.location === 1)) return "ShiftLeft";
+  // Some keyboards send the right Shift with the extended-key flag (E0 36).
+  // WebView2 then reports no code and no side, so any other Shift is the right one.
+  if (e.code === "ShiftRight" || e.key === "Shift") return "ShiftRight";
   return e.code in TALK_KEYS ? e.code : null;
 }
 
