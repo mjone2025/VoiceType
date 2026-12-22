@@ -95,7 +95,12 @@ type TurnEvent = Partial<Turn> & {
   translationDelta?: string;
 };
 type Speaker = "staff" | "patient" | "auto";
-type Status = { phase: "live" | "working" | "note"; text: string; speaker?: Speaker };
+type Status = {
+  phase: "live" | "working" | "note";
+  text: string;
+  speaker?: Speaker;
+  outcome?: "done" | "cancelled" | "failed";
+};
 type Translation = {
   ready?: boolean;
   shortcut: string;
@@ -297,6 +302,7 @@ export function Conversation() {
   const enabled = use.ready ?? !!use.shortcut;
 
   function clear() {
+    setNext(null);
     setTurns([]);
     setDraft("");
     setAuthor("auto");
@@ -401,7 +407,11 @@ export function Conversation() {
           started.current = performance.now();
           tick(0);
         }
-        if (next.phase === "note") setActive("auto");
+        if (next.phase === "note") {
+          setActive("auto");
+          // Only a turn that finished normally hands over to the queued side.
+          if (next.outcome !== "done") setNext(null);
+        }
         setError("");
         setStatus(next);
       }),

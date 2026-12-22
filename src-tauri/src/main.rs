@@ -1224,11 +1224,17 @@ fn launch_turn(
             id,
         );
         // This status belongs to the mic, never to a pending translation.
-        let note = match result {
-            Ok(()) | Err(CANCEL) => "",
-            Err(err) => err,
+        // The outcome tells the window whether a queued next turn may start.
+        let (note, outcome) = match result {
+            Ok(()) => ("", "done"),
+            Err(CANCEL) => ("", "cancelled"),
+            Err(err) => (err, "failed"),
         };
-        say(&app, TALK, "note", note);
+        let _ = app.emit_to(
+            TALK,
+            "status",
+            json!({"phase":"note","text":note,"outcome":outcome}),
+        );
     });
     Ok(())
 }
