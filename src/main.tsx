@@ -80,6 +80,16 @@ function CleanupExample({ englishDevTerms, englishMedicalTerms }: Config) {
   );
 }
 
+type Tab = "dictation" | "translate";
+const TAB_KEY = "settings-tab";
+function savedTab(): Tab {
+  try {
+    return localStorage.getItem(TAB_KEY) === "translate" ? "translate" : "dictation";
+  } catch {
+    return "dictation";
+  }
+}
+
 function Settings() {
   const [initial, load] = useState<Loaded>();
   const [cfg, change] = useState<Config>();
@@ -90,6 +100,7 @@ function Settings() {
   const [installing, setInstalling] = useState(false);
   const [error, warn] = useState("");
   const [done, saved] = useState(false);
+  const [tab, setTab] = useState<Tab>(savedTab);
   useEffect(() => {
     invoke<Loaded>("settings")
       .then((data) => {
@@ -123,6 +134,7 @@ function Settings() {
     startupChanged || JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (needsShortcut) setTab("dictation");
     if (!initial || !cfg || busy || installing || needsShortcut) return;
     working(true);
     warn("");
@@ -151,6 +163,31 @@ function Settings() {
   const translateReady =
     initial.cfg.enabled && !!initial.cfg.translateShortcut && !translateChanged;
   const winKey = displayedShortcut.startsWith("Super");
+  const differs = (keys: (keyof Config)[]) =>
+    keys.some((k) => initial.cfg[k] !== cfg[k]);
+  const dictationDirty = differs([
+    "shortcut",
+    "mic",
+    "language",
+    "cleanup",
+    "englishDevTerms",
+    "englishMedicalTerms",
+    "prompt",
+  ]);
+  const translateDirty = differs([
+    "translateShortcut",
+    "translateLanguage",
+    "staffKey",
+    "patientKey",
+  ]);
+  const pick = (next: Tab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      // The tab is only a convenience; nothing breaks if it is not kept.
+    }
+  };
   return (
     <form onSubmit={submit}>
       <main>
@@ -169,32 +206,6 @@ function Settings() {
             {initial.cfg.enabled ? "받아쓰기 켜짐" : "받아쓰기 꺼짐"}
           </span>
         </header>
-        <section className="guide">
-          <div>
-            <strong>
-              {!displayedShortcut
-                ? "말하는 내용이 화면 아래에 바로 표시됩니다"
-                : winKey
-                  ? "길게 누르면 실시간 전사, 다시 길게 누르면 입력"
-                  : "한 번 누르면 실시간 전사, 다시 누르면 입력"}
-            </strong>
-            <p>
-              {displayedShortcut
-                ? "말하는 내용이 화면 아래에 바로 표시됩니다. Esc로 취소합니다."
-                : "아래 단축키 입력칸을 클릭하고 원하는 키를 누르세요."}
-            </p>
-          </div>
-          {displayedShortcut && (
-            <div className="keys" aria-live="polite">
-              {shortcutChanged && (
-                <span className="pending-key">저장 후 적용</span>
-              )}
-              {keyLabels(displayedShortcut).map((k) => (
-                <kbd key={k}>{k}</kbd>
-              ))}
-            </div>
-          )}
-        </section>
         <fieldset disabled={busy || installing}>
           <section className="card">
             <div className="row">
@@ -260,6 +271,67 @@ function Settings() {
               </span>
             </label>
             <UsageSummary />
+          </section>
+          <div className="tabs" role="tablist" aria-label="설정 종류">
+            {(
+              [
+                ["dictation", "받아쓰기", dictationDirty],
+                ["translate", "대화 번역", translateDirty],
+              ] as const
+            ).map(([id, title, changed]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`tab-${id}`}
+                aria-selected={tab === id}
+                aria-controls={`panel-${id}`}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => pick(id)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    const next = id === "dictation" ? "translate" : "dictation";
+                    pick(next);
+                    document.getElementById(`tab-${next}`)?.focus();
+                  }
+                }}
+              >
+                {title}
+                {changed && <i className="tab-dot" aria-label="저장하지 않은 변경 있음" />}
+              </button>
+            ))}
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-dictation"
+            aria-labelledby="tab-dictation"
+            hidden={tab !== "dictation"}
+          >
+          <section className="guide">
+            <div>
+              <strong>
+                {!displayedShortcut
+                  ? "말하는 내용이 화면 아래에 바로 표시됩니다"
+                  : winKey
+                    ? "길게 누르면 실시간 전사, 다시 길게 누르면 입력"
+                    : "한 번 누르면 실시간 전사, 다시 누르면 입력"}
+              </strong>
+              <p>
+                {displayedShortcut
+                  ? "말하는 내용이 화면 아래에 바로 표시됩니다. Esc로 취소합니다."
+                  : "아래 단축키 입력칸을 클릭하고 원하는 키를 누르세요."}
+              </p>
+            </div>
+            {displayedShortcut && (
+              <div className="keys" aria-live="polite">
+                {shortcutChanged && (
+                  <span className="pending-key">저장 후 적용</span>
+                )}
+                {keyLabels(displayedShortcut).map((k) => (
+                  <kbd key={k}>{k}</kbd>
+                ))}
+              </div>
+            )}
           </section>
           <section className="card">
             <ShortcutPicker
@@ -374,6 +446,13 @@ function Settings() {
               </>
             )}
           </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-translate"
+            aria-labelledby="tab-translate"
+            hidden={tab !== "translate"}
+          >
           <section className="card translate-card">
             <ShortcutPicker
               id="translate-shortcut"
@@ -492,6 +571,7 @@ function Settings() {
               </p>
             )}
           </section>
+          </div>
           <section className="card">
             <label className="consent startup">
               <input
