@@ -279,6 +279,8 @@ export function Conversation() {
   const [confirming, confirm] = useState(false);
   const started = useRef(0);
   const submitting = useRef(false);
+  // The other side's turn, asked for while this one was still going.
+  const [next, setNext] = useState<Speaker | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLLIElement>(null);
   const other = languages[use.language] ?? languages.en;
@@ -350,9 +352,33 @@ export function Conversation() {
   }
 
   function speak(speaker: Speaker) {
-    if (!enabled || (busy && !(live && active === speaker))) return;
-    void submit("conversation_mic", { speaker, stop: live });
+    if (!enabled) return;
+    if (live && active === speaker) {
+      setNext(null);
+      void submit("conversation_mic", { speaker, stop: true });
+      return;
+    }
+    if (busy) {
+      // The other side answers: end this turn, then start theirs once it is translated.
+      if (speaker === active || speaker === "auto") return;
+      setNext((queued) => (queued === speaker ? null : speaker));
+      if (live) void invoke("conversation_mic", { speaker: active, stop: true }).catch(() => {});
+      return;
+    }
+    setNext(null);
+    void submit("conversation_mic", { speaker, stop: false });
   }
+
+  // Start the queued side as soon as the previous turn is done.
+  useEffect(() => {
+    if (!next || busy) return;
+    if (!enabled || error) {
+      setNext(null);
+      return;
+    }
+    setNext(null);
+    void submit("conversation_mic", { speaker: next, stop: false });
+  }, [next, busy, enabled, error]);
 
   function send() {
     if (enabled && !busy && draft.trim()) {
@@ -424,9 +450,9 @@ export function Conversation() {
       <button
         type="button"
         className={`speaker ${side}`}
-        disabled={!enabled || (busy && !recording) || pending}
+        disabled={!enabled || (pending && !live)}
         aria-pressed={recording}
-        data-held={held === side}
+        data-held={held === side || next === side}
         aria-label={`${language} ${recording ? "말하기 종료" : "말하기"} · ${shortcut}`}
         title={
           focused
