@@ -129,14 +129,14 @@ function Settings() {
     warn("");
   };
   const hasKey = !remove && (initial.hasKey || !!key.trim());
-  const needsShortcut = cfg.enabled && !cfg.shortcut;
+  // Consent without a dictation shortcut is saved: only translation is used then.
+  const noDictationKey = cfg.enabled && !cfg.shortcut;
   const startupChanged = autostart !== initial.autostart;
   const dirty =
     startupChanged || JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (needsShortcut) setTab("dictation");
-    if (!initial || !cfg || busy || installing || needsShortcut) return;
+    if (!initial || !cfg || busy || installing) return;
     working(true);
     warn("");
     try {
@@ -203,7 +203,11 @@ function Settings() {
           />
           <span className={"state " + (initial.cfg.enabled ? "on" : "")}>
             <i />
-            {initial.cfg.enabled ? "받아쓰기 켜짐" : "받아쓰기 꺼짐"}
+            {!initial.cfg.enabled
+              ? "받아쓰기 꺼짐"
+              : initial.cfg.shortcut
+                ? "받아쓰기 켜짐"
+                : "대화 번역만 사용"}
           </span>
         </header>
         <fieldset disabled={busy || installing}>
@@ -261,7 +265,7 @@ function Settings() {
                 onChange={(e) => update({ enabled: e.target.checked })}
               />
               <span>
-                <strong>OpenAI로 음성을 전송하고 받아쓰기 사용</strong>
+                <strong>OpenAI로 음성을 전송하고 받아쓰기·대화 번역 사용</strong>
                 <p>
                   A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
                   <br />
@@ -590,10 +594,10 @@ function Settings() {
                 <Check />
                 설정을 저장했습니다.
               </>
-            ) : needsShortcut ? (
-              "받아쓰기에 사용할 단축키를 먼저 지정하세요."
             ) : cfg.enabled && !hasKey ? (
               "받아쓰기를 켜려면 API 키를 입력하세요."
+            ) : noDictationKey && dirty ? (
+              "받아쓰기 단축키 없이 저장하면 대화 번역만 쓸 수 있습니다."
             ) : key.trim() ? (
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
             ) : shortcutChanged ? (
@@ -626,7 +630,6 @@ function Settings() {
             busy ||
             installing ||
             (!dirty && !initial.warning) ||
-            needsShortcut ||
             (cfg.enabled && !hasKey)
           }
         >

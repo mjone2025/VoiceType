@@ -83,7 +83,8 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn valid(&self) -> bool {
-        ((!self.enabled && self.shortcut.is_empty()) || valid_shortcut(&self.shortcut))
+        // Consent without a dictation shortcut still allows conversation translation.
+        (self.shortcut.is_empty() || valid_shortcut(&self.shortcut))
             && matches!(self.language.as_str(), "" | "ko" | "en" | "ja" | "zh")
             && self.prompt.len() <= 4000
             && self.mic.len() <= 1024
@@ -192,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shortcut_is_required_only_when_enabling_dictation() {
+    fn consent_without_a_dictation_shortcut_is_valid_for_translation() {
         let mut cfg = Settings::default();
         assert!(cfg.shortcut.is_empty());
         assert!(cfg.valid() && !cfg.enabled);
@@ -201,8 +202,7 @@ mod tests {
         let restored: Settings = serde_json::from_value(data).unwrap();
         assert!(restored.valid() && restored.shortcut.is_empty());
         cfg.enabled = true;
-        assert!(!cfg.valid());
-        cfg.enabled = false;
+        assert!(cfg.valid());
         cfg.shortcut = "Ctrl".into();
         assert!(!cfg.valid());
     }

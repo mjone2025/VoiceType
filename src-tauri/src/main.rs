@@ -327,9 +327,8 @@ fn save(
     autostart: Option<bool>,
 ) -> Result<()> {
     cfg.mode = Mode::Toggle;
-    if cfg.enabled && cfg.shortcut.is_empty() {
-        return Err("받아쓰기에 사용할 단축키를 먼저 지정하세요.");
-    }
+    // An empty dictation shortcut is allowed: the consent and key still let the
+    // conversation window translate, and dictation simply has no key yet.
     if !cfg.shortcut.is_empty() && !valid_shortcut(&cfg.shortcut) {
         return Err("지원하지 않는 단축키입니다. 다른 키를 눌러 주세요.");
     }
@@ -1485,7 +1484,8 @@ fn main() {
                         }
                         Err(err) => Some(err),
                     }
-                } else if !super_key::is_super(&s.cfg.shortcut)
+                } else if !s.cfg.shortcut.is_empty()
+                    && !super_key::is_super(&s.cfg.shortcut)
                     && app
                         .global_shortcut()
                         .register(s.cfg.shortcut.as_str())
