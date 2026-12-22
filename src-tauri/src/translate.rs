@@ -5,12 +5,13 @@ use serde_json::{json, Value};
 
 // The other person's language: its code for transcription and its English name
 // for the translation request.
-const LANGUAGES: [(&str, &str); 5] = [
+const LANGUAGES: [(&str, &str); 6] = [
     ("en", "English"),
     ("zh", "Chinese (Simplified)"),
     ("ja", "Japanese"),
     ("vi", "Vietnamese"),
     ("ru", "Russian"),
+    ("fr", "French"),
 ];
 pub const DEFAULT_LANGUAGE: &str = "en";
 
@@ -127,7 +128,7 @@ mod tests {
 
     #[test]
     fn only_listed_languages_are_offered() {
-        for code in ["en", "zh", "ja", "vi", "ru"] {
+        for code in ["en", "zh", "ja", "vi", "ru", "fr"] {
             assert!(supports(code));
         }
         for code in ["", "ko", "xx", "EN"] {

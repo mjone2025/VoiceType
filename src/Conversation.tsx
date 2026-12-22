@@ -76,6 +76,13 @@ export const languages: Record<
     label: "러시아어 (Русский)",
     notice: "Это перевод, выполненный ИИ. В нём возможны ошибки.",
   },
+  fr: {
+    native: "Français", stop: "Terminer", draft: "Brouillon", placeholder: "Saisissez un message",
+    guide: "Appuyez sur Français pour parler. Appuyez à nouveau pour terminer.",
+    speakNow: "Vous pouvez parler", listening: "Écoute en cours…",
+    label: "프랑스어 (Français)",
+    notice: "Ceci est une traduction automatique par IA et peut contenir des erreurs.",
+  },
 };
 
 type Turn = {
