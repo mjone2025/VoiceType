@@ -474,6 +474,7 @@ fn open_settings(app: AppHandle) {
 fn translation(state: tauri::State<'_, Shared>) -> Value {
     let s = state.lock().unwrap();
     json!({
+        "ready": s.cfg.enabled,
         "shortcut": if s.cfg.enabled { s.cfg.translate_shortcut.as_str() } else { "" },
         "language": s.cfg.translate_language,
         "staffKey": s.cfg.staff_key,
@@ -592,6 +593,7 @@ fn conversation(app: &AppHandle, show: Show) {
 // Tell both windows which shortcut and language the translation uses now.
 fn announce(app: &AppHandle, cfg: &Settings) {
     let translation = json!({
+        "ready": cfg.enabled,
         "shortcut": if cfg.enabled { cfg.translate_shortcut.as_str() } else { "" },
         "language": cfg.translate_language,
         "staffKey": cfg.staff_key,
@@ -1233,8 +1235,9 @@ fn launch_turn(
 }
 
 fn ensure_conversation_idle(state: &State) -> Result<()> {
-    if !state.cfg.enabled || state.cfg.translate_shortcut.is_empty() {
-        return Err("설정에서 받아쓰기와 대화 번역을 켜세요.");
+    // The window starts from its own button; no translation shortcut is needed.
+    if !state.cfg.enabled {
+        return Err("설정에서 받아쓰기를 켜고 저장하세요.");
     }
     if state.translations.len() >= MAX_TRANSLATIONS {
         return Err(BACKLOG);
@@ -1509,7 +1512,7 @@ fn main() {
                 s.warning = TRANSLATE_CONFLICT.into();
             }
             // The conversation window is built on first use.
-            let talks = !s.cfg.translate_shortcut.is_empty();
+            let talks = s.cfg.enabled;
             app.manage(Mutex::new(s));
             app.manage(Mutex::new(usage::Usage::load(
                 app.path().app_local_data_dir().ok(),
@@ -1838,8 +1841,7 @@ mod tests {
         let mut s = State::default();
         assert!(ensure_conversation_idle(&s).is_err());
         s.cfg.enabled = true;
-        assert!(ensure_conversation_idle(&s).is_err());
-        s.cfg.translate_shortcut = "F9".into();
+        // No translation shortcut is needed to talk from the window.
         assert!(ensure_conversation_idle(&s).is_ok());
         assert!(text_for_translation(" \n ").is_err());
         assert_eq!(

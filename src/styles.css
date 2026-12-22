@@ -660,31 +660,20 @@ button:disabled {
 .translate-card .row:last-of-type {
   margin-bottom: 4px;
 }
-.translate-card .translate-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.translate-card .translate-actions button {
+.translate-card .translate-start {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 14px;
-  font-size: 13px;
+  padding: 9px 18px;
+  font-size: 14px;
 }
-.translate-card .translate-actions svg {
-  width: 16px;
-  height: 16px;
+.translate-card .translate-start svg {
+  width: 17px;
+  height: 17px;
 }
 .translate-card > p strong {
   color: #172d2b;
-}
-.translate-card .shortcut-clear {
-  padding: 7px 12px;
-  background: white;
-  border-color: #82938d;
-  color: inherit;
-  font-size: 13px;
 }
 /* The conversation window is read from a distance, by two people. */
 .talk {

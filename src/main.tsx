@@ -105,7 +105,8 @@ function Settings() {
     invoke<Loaded>("settings")
       .then((data) => {
         load(data);
-        change(data.cfg);
+        // The old global translation shortcut is retired: translation starts from its button.
+        change({ ...data.cfg, translateShortcut: "" });
         setAutostart(data.autostart);
         warn(data.warning);
       })
@@ -159,9 +160,8 @@ function Settings() {
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
   const translateChanged =
     cfg.translateShortcut !== initial.cfg.translateShortcut;
-  // The window can be opened once translation is saved and switched on.
-  const translateReady =
-    initial.cfg.enabled && !!initial.cfg.translateShortcut && !translateChanged;
+  // The window can be opened once dictation, and with it the API key, is saved.
+  const translateReady = initial.cfg.enabled;
   const winKey = displayedShortcut.startsWith("Super");
   const differs = (keys: (keyof Config)[]) =>
     keys.some((k) => initial.cfg[k] !== cfg[k]);
@@ -454,15 +454,27 @@ function Settings() {
             hidden={tab !== "translate"}
           >
           <section className="card translate-card">
-            <ShortcutPicker
-              id="translate-shortcut"
-              label="대화 번역 단축키"
-              placeholder="사용 안 함"
-              plain
-              value={cfg.translateShortcut}
-              other={cfg.shortcut}
-              onChange={(translateShortcut) => update({ translateShortcut })}
-            />
+            <div className="row start-row">
+              <label htmlFor="translate-start">
+                <Languages />
+                대화 번역
+              </label>
+              <button
+                id="translate-start"
+                type="button"
+                className="translate-start"
+                disabled={!translateReady}
+                title={
+                  translateReady
+                    ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
+                    : "받아쓰기를 켜고 저장한 뒤에 시작할 수 있습니다."
+                }
+                onClick={() => void invoke("open_conversation")}
+              >
+                <Mic />
+                번역 시작
+              </button>
+            </div>
             <div className="row">
               <label htmlFor="translate-language">
                 <Languages />
@@ -526,50 +538,23 @@ function Settings() {
               말하면 말하는 동안 번역이 표시되고, 같은 키를 다시 누르면
               마칩니다. 창 안의 버튼과 글자 입력으로도 번역할 수 있습니다.
               <br />
-              위 번역 단축키는 다른 프로그램을 쓰는 중에도 작동합니다. 말을 마친
-              뒤 어느 언어인지 판별해 번역합니다.
-              <br />
               실시간 번역은 분당 $0.034입니다. 원문 전사가 별도로 과금되면
               합계는 분당 약 $0.051입니다. 대화는 앱에 저장하지 않습니다.
-              {!cfg.translateShortcut && (
-                <>
-                  <br />
-                  번역 단축키를 지정하고 저장하면 대화 번역이 켜집니다.
-                </>
-              )}
-              {cfg.translateShortcut && !cfg.enabled && (
+              {!initial.cfg.enabled && (
                 <>
                   <br />
                   <span className="error">
-                    받아쓰기를 켜야 대화 번역도 작동합니다.
+                    받아쓰기 탭에서 받아쓰기를 켜고 저장하면 번역을 시작할 수 있습니다.
                   </span>
                 </>
               )}
+              {initial.cfg.enabled && translateDirty && (
+                <>
+                  <br />
+                  바꾼 설정은 저장한 뒤에 번역 창에 적용됩니다.
+                </>
+              )}
             </p>
-            {cfg.translateShortcut && (
-              <p className="translate-actions">
-                <button
-                  type="button"
-                  disabled={!translateReady}
-                  title={
-                    translateReady
-                      ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
-                      : "설정을 저장한 뒤에 열 수 있습니다."
-                  }
-                  onClick={() => void invoke("open_conversation")}
-                >
-                  <Languages />
-                  대화 번역 창 열기
-                </button>
-                <button
-                  type="button"
-                  className="shortcut-clear"
-                  onClick={() => update({ translateShortcut: "" })}
-                >
-                  대화 번역 사용 안 함
-                </button>
-              </p>
-            )}
           </section>
           </div>
           <section className="card">
@@ -614,11 +599,7 @@ function Settings() {
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
             ) : translateChanged ? (
-              cfg.translateShortcut ? (
-                "설정 저장을 누르면 대화 번역 단축키가 적용됩니다."
-              ) : (
-                "설정 저장을 누르면 대화 번역을 끕니다."
-              )
+              "설정 저장을 누르면 예전 대화 번역 단축키를 해제합니다. 번역은 대화 번역 탭의 번역 시작 버튼으로 합니다."
             ) : startupChanged ? (
               autostart
                 ? "저장하면 다음 로그인부터 VoiceType이 자동으로 실행됩니다."

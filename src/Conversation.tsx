@@ -96,7 +96,13 @@ type TurnEvent = Partial<Turn> & {
 };
 type Speaker = "staff" | "patient" | "auto";
 type Status = { phase: "live" | "working" | "note"; text: string; speaker?: Speaker };
-type Translation = { shortcut: string; language: string; staffKey?: string; patientKey?: string };
+type Translation = {
+  ready?: boolean;
+  shortcut: string;
+  language: string;
+  staffKey?: string;
+  patientKey?: string;
+};
 const SHOWN = 50;
 
 // Only a start event can create a bubble. After clear/cancel, late deltas
@@ -285,7 +291,8 @@ export function Conversation() {
   };
   const live = status.phase === "live";
   const busy = live || status.phase === "working" || pending;
-  const enabled = !!use.shortcut;
+  // Dictation consent and the API key are all the window needs.
+  const enabled = use.ready ?? !!use.shortcut;
 
   function clear() {
     setTurns([]);
@@ -532,8 +539,8 @@ export function Conversation() {
               </>
             ) : (
               <>
-                <strong>대화 번역이 꺼져 있습니다.</strong>
-                <span>설정에서 받아쓰기를 켜고 대화 번역 단축키를 지정한 뒤 저장하세요.</span>
+                <strong>받아쓰기가 꺼져 있어 번역할 수 없습니다.</strong>
+                <span>설정의 받아쓰기 탭에서 받아쓰기를 켜고 저장하세요.</span>
                 <button type="button" onClick={() => void invoke("open_settings")}>
                   설정 열기
                 </button>
