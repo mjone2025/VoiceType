@@ -279,6 +279,14 @@ select {
 .consent strong {
   font-size: 13px;
 }
+.sent {
+  margin: 0;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.sent strong {
+  color: #172d2b;
+}
 .usage {
   padding: 11px 0 14px;
   border-top: 1px solid var(--line);

@@ -263,7 +263,7 @@ impl State {
         // Never silently extend microphone capture past release on older installs.
         if cfg.mode == Mode::Hold && cfg.enabled {
             cfg.enabled = false;
-            self.warning = "이제 키를 떼도 실시간 전사가 계속됩니다. 다시 누르면 입력됩니다. 사용하려면 받아쓰기를 켜고 저장하세요.".into();
+            self.warning = "이제 키를 떼도 실시간 전사가 계속됩니다. 다시 누르면 입력됩니다. 사용하려면 설정을 저장하세요.".into();
         }
         cfg.mode = Mode::Toggle;
         self.cfg = cfg;
@@ -328,8 +328,8 @@ fn save(
     autostart: Option<bool>,
 ) -> Result<()> {
     cfg.mode = Mode::Toggle;
-    // An empty dictation shortcut is allowed: the consent and key still let the
-    // conversation window translate, and dictation simply has no key yet.
+    // An empty dictation shortcut is allowed: with an API key the conversation
+    // window can still translate.
     if !cfg.shortcut.is_empty() && !valid_shortcut(&cfg.shortcut) {
         return Err("지원하지 않는 단축키입니다. 다른 키를 눌러 주세요.");
     }
@@ -352,9 +352,8 @@ fn save(
         }
     }
     let old = platform::key()?;
-    if cfg.enabled && key.as_ref().or(old.as_ref()).is_none_or(|k| k.is_empty()) {
-        return Err(KEY);
-    }
+    // There is no switch of its own: an API key is all that the app needs.
+    cfg.enabled = key.as_ref().or(old.as_ref()).is_some_and(|k| !k.is_empty());
     let file = path(&app)?;
     fs::create_dir_all(file.parent().unwrap()).map_err(|_| SAVE)?;
     let tmp = file.with_extension("tmp");
@@ -381,7 +380,7 @@ fn save(
         None
     };
     let register = regular && cfg.enabled && (!s.cfg.enabled || changed);
-    // Check availability even when dictation is disabled, without leaving a binding active.
+    // Check availability even without an API key, but do not leave a binding active.
     if regular && changed && !cfg.enabled {
         hotkeys
             .register(cfg.shortcut.as_str())
@@ -395,8 +394,7 @@ fn save(
             .register(cfg.shortcut.as_str())
             .map_err(|_| CONFLICT)?;
     }
-    // The translation shortcut is registered only while dictation is enabled:
-    // that switch is the consent to send speech to OpenAI.
+    // Like the dictation shortcut, this one is registered only while the app is on.
     let translated = s.cfg.enabled && !s.cfg.translate_shortcut.is_empty();
     let translate = cfg.enabled && !cfg.translate_shortcut.is_empty();
     let translate_changed = s.cfg.translate_shortcut != cfg.translate_shortcut;
@@ -1254,7 +1252,7 @@ fn launch_turn(
 fn ensure_conversation_idle(state: &State) -> Result<()> {
     // The window starts from its own button; no translation shortcut is needed.
     if !state.cfg.enabled {
-        return Err("설정에서 ‘받아쓰기·대화 번역 사용’을 체크하고 저장하세요.");
+        return Err("설정에서 OpenAI API 키를 확인하고 저장하세요.");
     }
     if state.translations.len() >= MAX_TRANSLATIONS {
         return Err(BACKLOG);
@@ -1877,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_turns_require_consent_and_an_idle_conversation() {
+    fn typed_turns_require_a_ready_app_and_an_idle_conversation() {
         let mut s = State::default();
         assert!(ensure_conversation_idle(&s).is_err());
         s.cfg.enabled = true;
@@ -1956,7 +1954,7 @@ mod tests {
         assert_eq!(keeping(Some(KEEP + secs(5)), true), Keeping::Expired);
     }
     #[test]
-    fn legacy_hold_needs_consent_but_toggle_settings_are_unchanged() {
+    fn legacy_hold_needs_a_new_save_but_toggle_settings_are_unchanged() {
         let mut data = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(data["mode"], "toggle");
         data["shortcut"] = json!("ContextMenu");

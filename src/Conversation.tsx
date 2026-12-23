@@ -245,7 +245,7 @@ export function Conversation() {
   };
   const live = status.phase === "live";
   const busy = live || status.phase === "working" || pending;
-  // Dictation consent and the API key are all the window needs.
+  // A saved API key is all the window needs.
   const enabled = use.ready ?? !!use.shortcut;
 
   function clear() {
@@ -531,7 +531,7 @@ export function Conversation() {
             ) : (
               <>
                 <strong>아직 번역을 사용할 수 없습니다.</strong>
-                <span>설정 위쪽에서 ‘받아쓰기·대화 번역 사용’을 체크하고 저장하세요.</span>
+                <span>설정에서 OpenAI API 키를 확인하고 저장하세요.</span>
                 <button type="button" onClick={() => void invoke("open_settings")}>
                   설정 열기
                 </button>

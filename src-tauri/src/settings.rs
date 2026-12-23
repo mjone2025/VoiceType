@@ -27,6 +27,8 @@ pub struct Settings {
     #[serde(default)]
     pub english_medical_terms: bool,
     pub prompt: String,
+    // On after a save with an API key. Off again when the key or the shortcut
+    // cannot be used at start, until the next save.
     pub enabled: bool,
     // Empty while conversation translation is not used.
     #[serde(default)]
@@ -85,7 +87,7 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn valid(&self) -> bool {
-        // Consent without a dictation shortcut still allows conversation translation.
+        // Without a dictation shortcut only the conversation translation is used.
         (self.shortcut.is_empty() || valid_shortcut(&self.shortcut))
             && matches!(self.language.as_str(), "" | "ko" | "en" | "ja" | "zh")
             && self.prompt.len() <= 4000
@@ -195,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn consent_without_a_dictation_shortcut_is_valid_for_translation() {
+    fn no_dictation_shortcut_is_needed_for_translation() {
         let mut cfg = Settings::default();
         assert!(cfg.shortcut.is_empty());
         assert!(cfg.valid() && !cfg.enabled);

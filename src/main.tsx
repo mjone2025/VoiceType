@@ -129,8 +129,9 @@ function Settings() {
     warn("");
   };
   const hasKey = !remove && (initial.hasKey || !!key.trim());
-  // Consent without a dictation shortcut is saved: only translation is used then.
-  const noDictationKey = cfg.enabled && !cfg.shortcut;
+  // Saving with an API key switches the app on. It can still be off with a key
+  // when something went wrong at start, or after an older version was switched off.
+  const off = hasKey && !initial.cfg.enabled;
   const startupChanged = autostart !== initial.autostart;
   const dirty =
     startupChanged || JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
@@ -145,7 +146,8 @@ function Settings() {
         key: remove ? "" : key.trim() || null,
         autostart: startupChanged ? autostart : null,
       });
-      load({ ...initial, cfg, autostart, hasKey, warning: "" });
+      load({ ...initial, cfg: { ...cfg, enabled: hasKey }, autostart, hasKey, warning: "" });
+      change({ ...cfg, enabled: hasKey });
       setKey("");
       forget(false);
       saved(true);
@@ -160,7 +162,7 @@ function Settings() {
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
   const translateChanged =
     cfg.translateShortcut !== initial.cfg.translateShortcut;
-  // The window can be opened once dictation, and with it the API key, is saved.
+  // The window can be opened once an API key is saved.
   const translateReady = initial.cfg.enabled;
   const winKey = displayedShortcut.startsWith("Super");
   const differs = (keys: (keyof Config)[]) =>
@@ -203,11 +205,13 @@ function Settings() {
           />
           <span className={"state " + (initial.cfg.enabled ? "on" : "")}>
             <i />
-            {!initial.cfg.enabled
-              ? "받아쓰기 꺼짐"
-              : initial.cfg.shortcut
-                ? "받아쓰기 켜짐"
-                : "대화 번역만 사용"}
+            {!initial.hasKey
+              ? "API 키 필요"
+              : !initial.cfg.enabled
+                ? "받아쓰기 꺼짐"
+                : initial.cfg.shortcut
+                  ? "받아쓰기 켜짐"
+                  : "대화 번역만 사용"}
           </span>
         </header>
         <fieldset disabled={busy || installing}>
@@ -250,7 +254,7 @@ function Settings() {
                     onClick={() => {
                       forget(!remove);
                       setKey("");
-                      update({ enabled: false });
+                      update({});
                     }}
                   >
                     {remove ? <X /> : <Trash2 />}
@@ -258,22 +262,12 @@ function Settings() {
                 )}
               </div>
             </div>
-            <label className="consent">
-              <input
-                type="checkbox"
-                checked={cfg.enabled}
-                onChange={(e) => update({ enabled: e.target.checked })}
-              />
-              <span>
-                <strong>OpenAI로 음성을 전송하고 받아쓰기·대화 번역 사용</strong>
-                <p>
-                  A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
-                  <br />
-                  개인정보나 비밀번호는 말하지 마세요. 앱은 음성과 전사문을
-                  저장하지 않습니다.
-                </p>
-              </span>
-            </label>
+            <p className="sent">
+              말한 내용은 OpenAI로 전송됩니다. <strong>개인정보나 비밀번호는 말하지 마세요.</strong>{" "}
+              앱은 음성과 전사문을 저장하지 않습니다.
+              <br />
+              A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
+            </p>
             <UsageSummary />
           </section>
           <div className="tabs" role="tablist" aria-label="설정 종류">
@@ -471,7 +465,7 @@ function Settings() {
                 title={
                   translateReady
                     ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
-                    : "위쪽의 ‘받아쓰기·대화 번역 사용’을 체크하고 저장한 뒤에 시작할 수 있습니다."
+                    : "OpenAI API 키를 저장한 뒤에 시작할 수 있습니다."
                 }
                 onClick={() => void invoke("open_conversation")}
               >
@@ -593,14 +587,20 @@ function Settings() {
             (done ? (
               <>
                 <Check />
-                설정을 저장했습니다.
+                {hasKey
+                  ? "설정을 저장했습니다."
+                  : "설정을 저장했습니다. 사용하려면 API 키를 입력하세요."}
               </>
-            ) : cfg.enabled && !hasKey ? (
+            ) : remove ? (
+              "설정 저장을 누르면 키를 삭제하고 받아쓰기와 대화 번역을 끕니다."
+            ) : !hasKey ? (
               "받아쓰기와 대화 번역을 사용하려면 API 키를 입력하세요."
-            ) : noDictationKey && dirty ? (
+            ) : !cfg.shortcut && (dirty || off) ? (
               "받아쓰기 단축키 없이 저장하면 대화 번역만 쓸 수 있습니다."
             ) : key.trim() ? (
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
+            ) : off ? (
+              "설정 저장을 누르면 받아쓰기와 대화 번역이 켜집니다."
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
             ) : translateChanged ? (
@@ -630,8 +630,7 @@ function Settings() {
           disabled={
             busy ||
             installing ||
-            (!dirty && !initial.warning) ||
-            (cfg.enabled && !hasKey)
+            (!dirty && !off && !initial.warning)
           }
         >
           {busy ? "저장 중…" : "설정 저장"}
