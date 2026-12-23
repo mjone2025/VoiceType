@@ -1,7 +1,7 @@
-use crate::Result;
+use crate::{platform, Result};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
-    SampleFormat, Stream, StreamConfig,
+    BufferSize, SampleFormat, Stream, StreamConfig,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -60,7 +60,10 @@ pub fn start(name: &str) -> Result<Microphone> {
     let default = device
         .default_input_config()
         .map_err(|_| "마이크 설정을 확인하세요.")?;
-    let cfg = default.config();
+    let mut cfg = default.config();
+    // The default holds only about 20 ms, so a busy PC can lose parts of words.
+    // With 100 ms the sound still arrives as early, every 10 ms.
+    cfg.buffer_size = BufferSize::Fixed(cfg.sample_rate.0 / 10);
     match default.sample_format() {
         SampleFormat::F32 => open::<f32>(&device, cfg),
         SampleFormat::I16 => open::<i16>(&device, cfg),
@@ -86,10 +89,14 @@ where
         sum: 0.,
     };
     let mut buf = Vec::with_capacity(1920);
+    let mut raised = false;
     let stream = device
         .build_input_stream(
             &cfg,
             move |data: &[T], _| {
+                if !std::mem::replace(&mut raised, true) {
+                    platform::raise_thread_priority();
+                }
                 for frame in data.chunks_exact(channels) {
                     let v =
                         frame.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;

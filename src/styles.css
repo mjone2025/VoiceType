@@ -279,6 +279,14 @@ select {
 .consent strong {
   font-size: 13px;
 }
+.sent {
+  margin: 0;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.sent strong {
+  color: #172d2b;
+}
 .usage {
   padding: 11px 0 14px;
   border-top: 1px solid var(--line);
@@ -637,6 +645,15 @@ button:disabled {
 .words.live span {
   flex: none;
 }
+/* Only seen when the microphone is slow. Most start before this appears. */
+.waking {
+  animation: waking 0.1s 0.4s backwards;
+}
+@keyframes waking {
+  from {
+    opacity: 0;
+  }
+}
 .overlay small {
   color: #c4dcd1;
   white-space: nowrap;
@@ -660,31 +677,20 @@ button:disabled {
 .translate-card .row:last-of-type {
   margin-bottom: 4px;
 }
-.translate-card .translate-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.translate-card .translate-actions button {
+.translate-card .translate-start {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 14px;
-  font-size: 13px;
+  padding: 9px 18px;
+  font-size: 14px;
 }
-.translate-card .translate-actions svg {
-  width: 16px;
-  height: 16px;
+.translate-card .translate-start svg {
+  width: 17px;
+  height: 17px;
 }
 .translate-card > p strong {
   color: #172d2b;
-}
-.translate-card .shortcut-clear {
-  padding: 7px 12px;
-  background: white;
-  border-color: #82938d;
-  color: inherit;
-  font-size: 13px;
 }
 /* The conversation window is read from a distance, by two people. */
 .talk {
@@ -846,20 +852,6 @@ button:disabled {
   .talk-head .icon:enabled:hover {
     background: #eef4f0;
   }
-}
-.turn-label .interim {
-  font-size: 12px;
-  font-weight: 600;
-  color: #78511b;
-}
-.turns li[aria-busy="true"] .means:not(.pending)::after {
-  content: "";
-  display: inline-block;
-  vertical-align: -0.08em;
-  height: 1em;
-  width: 2px;
-  margin-left: 4px;
-  background: currentColor;
 }
 .turns .speaker-name {
   color: var(--green);
@@ -1161,4 +1153,51 @@ button:disabled {
   kbd {
     padding: 5px 8px;
   }
+}
+
+/* Dictation and translation settings sit on two tabs below the shared API key. */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 18px;
+  padding: 4px;
+  background: #e6ece8;
+  border-radius: 13px;
+}
+.tabs button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tabs button:hover {
+  color: #172d2b;
+}
+.tabs button[aria-selected="true"] {
+  background: white;
+  color: #172d2b;
+  box-shadow: 0 1px 3px rgb(23 45 43 / 0.16);
+}
+.tabs button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+}
+[role="tabpanel"] > .guide {
+  margin-top: 13px;
 }

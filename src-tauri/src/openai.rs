@@ -44,39 +44,35 @@ fn session(languages: &[&str]) -> Value {
     }}}})
 }
 
+// `heard` gets the words while they are spoken, piece by piece and with their
+// spaces. The returned transcript is the final one and can differ from them.
 pub async fn live(
     key: &str,
     languages: &[&str],
     audio: mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
-    preview: impl Fn(&str),
+    heard: impl FnMut(&str),
 ) -> Result<String> {
-    transcribe(
-        || connect(key, Endpoint::Transcribe),
-        languages,
-        audio,
-        usage,
-        preview,
-    )
-    .await
+    transcribe(|| connect(key), languages, audio, usage, heard).await
 }
 
-pub(crate) enum Endpoint {
-    Transcribe,
-    Translate,
+// The last words heard, for a display with room for a line or two.
+#[derive(Default)]
+pub struct Tail(String);
+
+impl Tail {
+    pub fn push(&mut self, words: &str) -> &str {
+        self.0.push_str(words);
+        let start = self.0.char_indices().rev().nth(99).map_or(0, |(i, _)| i);
+        self.0.drain(..start);
+        &self.0
+    }
 }
 
-pub(crate) async fn connect(
-    key: &str,
-    endpoint: Endpoint,
-) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
-    let url = match endpoint {
-        Endpoint::Transcribe => "wss://api.openai.com/v1/realtime?intent=transcription",
-        Endpoint::Translate => {
-            "wss://api.openai.com/v1/realtime/translations?model=gpt-realtime-translate"
-        }
-    };
-    let mut request = url.into_client_request().map_err(|_| NETWORK)?;
+async fn connect(key: &str) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>> {
+    let mut request = "wss://api.openai.com/v1/realtime?intent=transcription"
+        .into_client_request()
+        .map_err(|_| NETWORK)?;
     let mut auth = format!("Bearer {key}")
         .parse::<tokio_tungstenite::tungstenite::http::HeaderValue>()
         .map_err(|_| INVALID)?;
@@ -87,9 +83,6 @@ pub(crate) async fn connect(
         .map_err(|_| TIMEOUT)?
         .map_err(|e| match e {
             Error::Http(r) if matches!(r.status().as_u16(), 401 | 403) => INVALID,
-            Error::Http(_) if matches!(endpoint, Endpoint::Translate) => {
-                "실시간 번역에 연결하지 못했습니다. 모델 접근 권한과 잔액을 확인하세요."
-            }
             Error::Http(_) => PROTOCOL,
             _ => NETWORK,
         })?;
@@ -103,7 +96,7 @@ async fn transcribe<S, F>(
     languages: &[&str],
     mut audio: mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
-    preview: impl Fn(&str),
+    mut heard: impl FnMut(&str),
 ) -> Result<String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -112,13 +105,19 @@ where
     let mut transcript = String::new();
     let mut first_turn = true;
     while let Some(frame) = audio.recv().await {
+        let mut gap = !transcript.is_empty();
         let part = exchange(
             open().await?,
             languages,
             frame,
             &mut audio,
             usage,
-            &preview,
+            |words| {
+                if std::mem::take(&mut gap) {
+                    heard(" ");
+                }
+                heard(words);
+            },
             first_turn,
         )
         .await?;
@@ -159,7 +158,7 @@ impl Turn {
     }
 }
 
-pub(crate) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     msg: Value,
 ) -> Result<()> {
@@ -192,12 +191,11 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     first: Vec<u8>,
     audio: &mut mpsc::Receiver<Vec<u8>>,
     usage: &Meter,
-    preview: &impl Fn(&str),
+    mut heard: impl FnMut(&str),
     first_turn: bool,
 ) -> Result<String> {
     send(&mut ws, session(languages)).await?;
     let mut buffered = Some(first);
-    let mut delta = String::new();
     let mut committed = false;
     let mut item = None;
     let mut turn = Turn::default();
@@ -238,10 +236,8 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
                     "error"|"conversation.item.input_audio_transcription.failed"=>return Err(PROTOCOL),
                     "input_audio_buffer.committed"=>item=event["item_id"].as_str().map(String::from),
                     "conversation.item.input_audio_transcription.delta"=>{
-                        delta.push_str(event["delta"].as_str().unwrap_or_default());
-                        let tail=delta.char_indices().rev().nth(100).map_or(0,|(i,_)|i);
-                        delta.drain(..tail);
-                        if !delta.is_empty() { preview(&delta); }
+                        let words=event["delta"].as_str().unwrap_or_default();
+                        if !words.is_empty() { heard(words); }
                     }
                     "conversation.item.input_audio_transcription.completed" if committed && item.is_some() && item.as_deref()==event["item_id"].as_str()=>{
                         let text=event["transcript"].as_str().unwrap_or_default().trim();
@@ -441,6 +437,16 @@ mod tests {
     }
 
     #[test]
+    fn a_short_display_keeps_the_last_words() {
+        let mut tail = Tail::default();
+        assert_eq!(tail.push("안녕"), "안녕");
+        assert_eq!(tail.push("하세요 🦀"), "안녕하세요 🦀");
+        let last = "가".repeat(99);
+        assert_eq!(tail.push(&last), format!("🦀{last}"));
+        assert_eq!(tail.push("끝"), format!("{last}끝"));
+    }
+
+    #[test]
     fn longer_turns_wait_longer_for_the_final_transcript() {
         assert_eq!(final_wait_for(0), Duration::from_secs(12));
         assert_eq!(final_wait_for(MIN_AUDIO), Duration::from_secs(12));
@@ -510,6 +516,9 @@ mod tests {
                 }
                 assert_eq!(bytes, [SEEK_PAUSE, ROLL_OVER, MIN_AUDIO][index]);
                 let part = ["", &long, "끝."][index];
+                for words in ["", part] {
+                    send(&mut server, json!({"type":"conversation.item.input_audio_transcription.delta","delta":words})).await.unwrap();
+                }
                 send(
                     &mut server,
                     json!({"type":"input_audio_buffer.committed","item_id":"this"}),
@@ -520,18 +529,21 @@ mod tests {
             }
         };
         let meter = Meter::default();
+        let mut heard = String::new();
         let (result, _, _) = tokio::join!(
             transcribe(
                 || std::future::ready(Ok(clients.next().unwrap())),
                 &["ko"],
                 rx,
                 &meter,
-                |_| {}
+                |words| heard.push_str(words)
             ),
             mock,
             feed
         );
         assert_eq!(result.unwrap(), format!("{long} 끝."));
+        // Words from separate connections do not run together.
+        assert_eq!(heard, format!("{long} 끝."));
         assert_eq!(meter.lock().unwrap().today_estimate().seconds, 420.1);
         assert!(clients.next().is_none());
     }
@@ -661,7 +673,7 @@ mod tests {
                     vec![0; MIN_AUDIO],
                     &mut rx,
                     &meter,
-                    &|_| {},
+                    |_| {},
                     true
                 ),
                 mock

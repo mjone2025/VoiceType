@@ -12,22 +12,21 @@
 2. **Create new secret key**를 누르고 `VoiceType`처럼 알아보기 쉬운 이름으로 키를 만듭니다.
 3. 생성 직후 **Copy**를 누릅니다. 화면을 닫으면 전체 키를 다시 볼 수 없습니다.
 
-키 한 개로 실시간 전사와 AI 문장교정을 모두 사용합니다. [API 키 권한 설정](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform#create-and-manage-api-keys)
+키 한 개로 받아쓰기, AI 문장교정, 대화 번역을 모두 사용합니다. [API 키 권한 설정](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform#create-and-manage-api-keys)
 
 <a name="앱에-키-저장하기"></a>
 
 ## 2. 앱에 저장
 
 1. VoiceType의 **OpenAI API 키** 칸을 클릭한 뒤 <kbd>Ctrl</kbd> + <kbd>V</kbd>로 붙여넣습니다. 키는 점으로 가려집니다.
-2. 음성을 OpenAI로 전송하는 데 동의하면 **받아쓰기 사용**을 체크합니다.
-3. **직접 설정**에서 [단축키를 지정](guide.md#단축키-설정)하고 **설정 저장**을 누릅니다.
+2. **직접 설정**에서 [단축키를 지정](guide.md#단축키-설정)하고 **설정 저장**을 누릅니다.
 
-키는 Windows 자격 증명 관리자에 저장되며 다음 실행부터 자동으로 사용됩니다.
+저장하면 받아쓰기와 대화 번역을 바로 쓸 수 있고, 말한 내용은 OpenAI로 전송됩니다. 키는 Windows 자격 증명 관리자에 저장되며 다음 실행부터 자동으로 사용됩니다.
 
 <details>
 <summary>API 키 복사와 붙여넣기 예시</summary>
 
-![OpenAI에서 만든 키를 Copy로 복사하고 VoiceType의 API 키 칸에 붙여넣은 다음 받아쓰기와 단축키를 설정하는 예시](images/voicetype-setup.png)
+![OpenAI에서 만든 키를 Copy로 복사하고 VoiceType의 API 키 칸에 붙여넣은 다음 단축키를 지정하고 저장하는 예시](images/voicetype-setup.png)
 
 [처음 실행했을 때의 전체 화면 보기](images/first-run.png)
 

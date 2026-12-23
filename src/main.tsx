@@ -8,10 +8,12 @@ import { Overlay } from "./Overlay";
 import { keyLabels, ShortcutPicker } from "./ShortcutPicker";
 import { UpdateDialog } from "./UpdateDialog";
 import { UsageSummary } from "./UsageSummary";
+import { TALK_KEYS, talkKeyName } from "./talkKeys";
 import {
   Check,
   ChevronDown,
   Globe2,
+  Keyboard,
   KeyRound,
   Languages,
   Mic,
@@ -34,6 +36,8 @@ type Config = {
   prompt: string;
   translateShortcut: string;
   translateLanguage: string;
+  staffKey: string;
+  patientKey: string;
 };
 type Loaded = {
   version: string;
@@ -76,6 +80,16 @@ function CleanupExample({ englishDevTerms, englishMedicalTerms }: Config) {
   );
 }
 
+type Tab = "dictation" | "translate";
+const TAB_KEY = "settings-tab";
+function savedTab(): Tab {
+  try {
+    return localStorage.getItem(TAB_KEY) === "translate" ? "translate" : "dictation";
+  } catch {
+    return "dictation";
+  }
+}
+
 function Settings() {
   const [initial, load] = useState<Loaded>();
   const [cfg, change] = useState<Config>();
@@ -86,11 +100,13 @@ function Settings() {
   const [installing, setInstalling] = useState(false);
   const [error, warn] = useState("");
   const [done, saved] = useState(false);
+  const [tab, setTab] = useState<Tab>(savedTab);
   useEffect(() => {
     invoke<Loaded>("settings")
       .then((data) => {
         load(data);
-        change(data.cfg);
+        // The old global translation shortcut is retired: translation starts from its button.
+        change({ ...data.cfg, translateShortcut: "" });
         setAutostart(data.autostart);
         warn(data.warning);
       })
@@ -113,13 +129,15 @@ function Settings() {
     warn("");
   };
   const hasKey = !remove && (initial.hasKey || !!key.trim());
-  const needsShortcut = cfg.enabled && !cfg.shortcut;
+  // Saving with an API key switches the app on. It can still be off with a key
+  // when something went wrong at start, or after an older version was switched off.
+  const off = hasKey && !initial.cfg.enabled;
   const startupChanged = autostart !== initial.autostart;
   const dirty =
     startupChanged || JSON.stringify(initial.cfg) !== JSON.stringify(cfg) || !!key || remove;
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!initial || !cfg || busy || installing || needsShortcut) return;
+    if (!initial || !cfg || busy || installing) return;
     working(true);
     warn("");
     try {
@@ -128,7 +146,8 @@ function Settings() {
         key: remove ? "" : key.trim() || null,
         autostart: startupChanged ? autostart : null,
       });
-      load({ ...initial, cfg, autostart, hasKey, warning: "" });
+      load({ ...initial, cfg: { ...cfg, enabled: hasKey }, autostart, hasKey, warning: "" });
+      change({ ...cfg, enabled: hasKey });
       setKey("");
       forget(false);
       saved(true);
@@ -143,10 +162,34 @@ function Settings() {
   const shortcutChanged = cfg.shortcut !== initial.cfg.shortcut;
   const translateChanged =
     cfg.translateShortcut !== initial.cfg.translateShortcut;
-  // The window can be opened once translation is saved and switched on.
-  const translateReady =
-    initial.cfg.enabled && !!initial.cfg.translateShortcut && !translateChanged;
+  // The window can be opened once an API key is saved.
+  const translateReady = initial.cfg.enabled;
   const winKey = displayedShortcut.startsWith("Super");
+  const differs = (keys: (keyof Config)[]) =>
+    keys.some((k) => initial.cfg[k] !== cfg[k]);
+  const dictationDirty = differs([
+    "shortcut",
+    "mic",
+    "language",
+    "cleanup",
+    "englishDevTerms",
+    "englishMedicalTerms",
+    "prompt",
+  ]);
+  const translateDirty = differs([
+    "translateShortcut",
+    "translateLanguage",
+    "staffKey",
+    "patientKey",
+  ]);
+  const pick = (next: Tab) => {
+    setTab(next);
+    try {
+      localStorage.setItem(TAB_KEY, next);
+    } catch {
+      // The tab is only a convenience; nothing breaks if it is not kept.
+    }
+  };
   return (
     <form onSubmit={submit}>
       <main>
@@ -162,35 +205,15 @@ function Settings() {
           />
           <span className={"state " + (initial.cfg.enabled ? "on" : "")}>
             <i />
-            {initial.cfg.enabled ? "받아쓰기 켜짐" : "받아쓰기 꺼짐"}
+            {!initial.hasKey
+              ? "API 키 필요"
+              : !initial.cfg.enabled
+                ? "받아쓰기 꺼짐"
+                : initial.cfg.shortcut
+                  ? "받아쓰기 켜짐"
+                  : "대화 번역만 사용"}
           </span>
         </header>
-        <section className="guide">
-          <div>
-            <strong>
-              {!displayedShortcut
-                ? "말하는 내용이 화면 아래에 바로 표시됩니다"
-                : winKey
-                  ? "길게 누르면 실시간 전사, 다시 길게 누르면 입력"
-                  : "한 번 누르면 실시간 전사, 다시 누르면 입력"}
-            </strong>
-            <p>
-              {displayedShortcut
-                ? "말하는 내용이 화면 아래에 바로 표시됩니다. Esc로 취소합니다."
-                : "아래 단축키 입력칸을 클릭하고 원하는 키를 누르세요."}
-            </p>
-          </div>
-          {displayedShortcut && (
-            <div className="keys" aria-live="polite">
-              {shortcutChanged && (
-                <span className="pending-key">저장 후 적용</span>
-              )}
-              {keyLabels(displayedShortcut).map((k) => (
-                <kbd key={k}>{k}</kbd>
-              ))}
-            </div>
-          )}
-        </section>
         <fieldset disabled={busy || installing}>
           <section className="card">
             <div className="row">
@@ -231,7 +254,7 @@ function Settings() {
                     onClick={() => {
                       forget(!remove);
                       setKey("");
-                      update({ enabled: false });
+                      update({});
                     }}
                   >
                     {remove ? <X /> : <Trash2 />}
@@ -239,23 +262,74 @@ function Settings() {
                 )}
               </div>
             </div>
-            <label className="consent">
-              <input
-                type="checkbox"
-                checked={cfg.enabled}
-                onChange={(e) => update({ enabled: e.target.checked })}
-              />
-              <span>
-                <strong>OpenAI로 음성을 전송하고 받아쓰기 사용</strong>
-                <p>
-                  A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
-                  <br />
-                  개인정보나 비밀번호는 말하지 마세요. 앱은 음성과 전사문을
-                  저장하지 않습니다.
-                </p>
-              </span>
-            </label>
+            <p className="sent">
+              말한 내용은 OpenAI로 전송됩니다. <strong>개인정보나 비밀번호는 말하지 마세요.</strong>{" "}
+              앱은 음성과 전사문을 저장하지 않습니다.
+              <br />
+              A4 한 장(300단어)을 3분간 말하면 문장교정 포함 약 $0.052가 소모됩니다.
+            </p>
             <UsageSummary />
+          </section>
+          <div className="tabs" role="tablist" aria-label="설정 종류">
+            {(
+              [
+                ["dictation", "받아쓰기", dictationDirty],
+                ["translate", "대화 번역", translateDirty],
+              ] as const
+            ).map(([id, title, changed]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`tab-${id}`}
+                aria-selected={tab === id}
+                aria-controls={`panel-${id}`}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => pick(id)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    const next = id === "dictation" ? "translate" : "dictation";
+                    pick(next);
+                    document.getElementById(`tab-${next}`)?.focus();
+                  }
+                }}
+              >
+                {title}
+                {changed && <i className="tab-dot" aria-label="저장하지 않은 변경 있음" />}
+              </button>
+            ))}
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-dictation"
+            aria-labelledby="tab-dictation"
+            hidden={tab !== "dictation"}
+          >
+          <section className="guide">
+            <div>
+              <strong>
+                {!displayedShortcut
+                  ? "말하는 내용이 화면 아래에 바로 표시됩니다"
+                  : winKey
+                    ? "길게 누르면 실시간 전사, 다시 길게 누르면 입력"
+                    : "한 번 누르면 실시간 전사, 다시 누르면 입력"}
+              </strong>
+              <p>
+                {displayedShortcut
+                  ? "말하는 내용이 화면 아래에 바로 표시됩니다. Esc로 취소합니다."
+                  : "아래 단축키 입력칸을 클릭하고 원하는 키를 누르세요."}
+              </p>
+            </div>
+            {displayedShortcut && (
+              <div className="keys" aria-live="polite">
+                {shortcutChanged && (
+                  <span className="pending-key">저장 후 적용</span>
+                )}
+                {keyLabels(displayedShortcut).map((k) => (
+                  <kbd key={k}>{k}</kbd>
+                ))}
+              </div>
+            )}
           </section>
           <section className="card">
             <ShortcutPicker
@@ -370,16 +444,35 @@ function Settings() {
               </>
             )}
           </section>
+          </div>
+          <div
+            role="tabpanel"
+            id="panel-translate"
+            aria-labelledby="tab-translate"
+            hidden={tab !== "translate"}
+          >
           <section className="card translate-card">
-            <ShortcutPicker
-              id="translate-shortcut"
-              label="대화 번역 단축키"
-              placeholder="사용 안 함"
-              plain
-              value={cfg.translateShortcut}
-              other={cfg.shortcut}
-              onChange={(translateShortcut) => update({ translateShortcut })}
-            />
+            <div className="row start-row">
+              <label htmlFor="translate-start">
+                <Languages />
+                대화 번역
+              </label>
+              <button
+                id="translate-start"
+                type="button"
+                className="translate-start"
+                disabled={!translateReady}
+                title={
+                  translateReady
+                    ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
+                    : "OpenAI API 키를 저장한 뒤에 시작할 수 있습니다."
+                }
+                onClick={() => void invoke("open_conversation")}
+              >
+                <Mic />
+                번역 시작
+              </button>
+            </div>
             <div className="row">
               <label htmlFor="translate-language">
                 <Languages />
@@ -402,57 +495,67 @@ function Settings() {
                 <ChevronDown />
               </div>
             </div>
+            {(
+              [
+                ["staffKey", "한국어 말하기 키", "patientKey"],
+                ["patientKey", "상대 언어 말하기 키", "staffKey"],
+              ] as const
+            ).map(([id, title, pair]) => (
+              <div className="row" key={id}>
+                <label htmlFor={id}>
+                  <Keyboard />
+                  {title}
+                </label>
+                <div className="select">
+                  <select
+                    id={id}
+                    value={cfg[id]}
+                    onChange={(e) => update({ [id]: e.target.value })}
+                  >
+                    {Object.entries(TALK_KEYS)
+                      .filter(
+                        ([code]) =>
+                          code === cfg[id] ||
+                          (code !== cfg[pair] &&
+                            code !== cfg.shortcut &&
+                            code !== cfg.translateShortcut),
+                      )
+                      .map(([code, name]) => (
+                        <option key={code} value={code}>
+                          {name}
+                        </option>
+                      ))}
+                  </select>
+                  <ChevronDown />
+                </div>
+              </div>
+            ))}
             <p>
-              대화 번역 창에서 <strong>왼쪽 Ctrl</strong>은 한국어,{" "}
-              <strong>오른쪽 Ctrl</strong>은 상대 언어입니다. 한 번 누르고
-              말하면 말하는 동안 번역이 표시되고, 같은 키를 다시 누르면
-              마칩니다. 창 안의 버튼과 글자 입력으로도 번역할 수 있습니다.
+              대화 번역 창에서 <strong>{talkKeyName(cfg.staffKey)}</strong> 키는 한국어,{" "}
+              <strong>{talkKeyName(cfg.patientKey)}</strong> 키는 상대 언어입니다. 한 번 누르고
+              말한 뒤 같은 키를 다시 누르면 번역됩니다. 창 안의 버튼과 글자
+              입력으로도 번역할 수 있습니다.
               <br />
-              위 번역 단축키는 다른 프로그램을 쓰는 중에도 작동합니다. 말을 마친
-              뒤 어느 언어인지 판별해 번역합니다.
-              <br />
-              실시간 번역은 분당 $0.034입니다. 원문 전사가 별도로 과금되면
-              합계는 분당 약 $0.051입니다. 대화는 앱에 저장하지 않습니다.
-              {!cfg.translateShortcut && (
-                <>
-                  <br />
-                  번역 단축키를 지정하고 저장하면 대화 번역이 켜집니다.
-                </>
-              )}
-              {cfg.translateShortcut && !cfg.enabled && (
+              말한 시간 1분에 약 $0.017이 소모됩니다. 대화는 앱에 저장하지 않습니다.
+              {!initial.cfg.enabled && (
                 <>
                   <br />
                   <span className="error">
-                    받아쓰기를 켜야 대화 번역도 작동합니다.
+                    {hasKey
+                      ? "설정 저장을 누르면 번역을 시작할 수 있습니다."
+                      : "위쪽에 OpenAI API 키를 넣고 저장하면 번역을 시작할 수 있습니다."}
                   </span>
                 </>
               )}
+              {initial.cfg.enabled && translateDirty && (
+                <>
+                  <br />
+                  바꾼 설정은 저장한 뒤에 번역 창에 적용됩니다.
+                </>
+              )}
             </p>
-            {cfg.translateShortcut && (
-              <p className="translate-actions">
-                <button
-                  type="button"
-                  disabled={!translateReady}
-                  title={
-                    translateReady
-                      ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
-                      : "설정을 저장한 뒤에 열 수 있습니다."
-                  }
-                  onClick={() => void invoke("open_conversation")}
-                >
-                  <Languages />
-                  대화 번역 창 열기
-                </button>
-                <button
-                  type="button"
-                  className="shortcut-clear"
-                  onClick={() => update({ translateShortcut: "" })}
-                >
-                  대화 번역 사용 안 함
-                </button>
-              </p>
-            )}
           </section>
+          </div>
           <section className="card">
             <label className="consent startup">
               <input
@@ -484,22 +587,24 @@ function Settings() {
             (done ? (
               <>
                 <Check />
-                설정을 저장했습니다.
+                {hasKey
+                  ? "설정을 저장했습니다."
+                  : "설정을 저장했습니다. 사용하려면 API 키를 입력하세요."}
               </>
-            ) : needsShortcut ? (
-              "받아쓰기에 사용할 단축키를 먼저 지정하세요."
-            ) : cfg.enabled && !hasKey ? (
-              "받아쓰기를 켜려면 API 키를 입력하세요."
+            ) : remove ? (
+              "설정 저장을 누르면 키를 삭제하고 받아쓰기와 대화 번역을 끕니다."
+            ) : !hasKey ? (
+              "받아쓰기와 대화 번역을 사용하려면 API 키를 입력하세요."
+            ) : !cfg.shortcut && (dirty || off) ? (
+              "받아쓰기 단축키 없이 저장하면 대화 번역만 쓸 수 있습니다."
             ) : key.trim() ? (
               "한 번 저장하면 다음 실행부터 API 키를 자동으로 사용합니다."
+            ) : off ? (
+              "설정 저장을 누르면 받아쓰기와 대화 번역이 켜집니다."
             ) : shortcutChanged ? (
               "설정 저장을 누르면 새 단축키가 적용됩니다."
             ) : translateChanged ? (
-              cfg.translateShortcut ? (
-                "설정 저장을 누르면 대화 번역 단축키가 적용됩니다."
-              ) : (
-                "설정 저장을 누르면 대화 번역을 끕니다."
-              )
+              "설정 저장을 누르면 예전 대화 번역 단축키를 해제합니다. 번역은 대화 번역 탭의 번역 시작 버튼으로 합니다."
             ) : startupChanged ? (
               autostart
                 ? "저장하면 다음 로그인부터 VoiceType이 자동으로 실행됩니다."
@@ -525,9 +630,7 @@ function Settings() {
           disabled={
             busy ||
             installing ||
-            (!dirty && !initial.warning) ||
-            needsShortcut ||
-            (cfg.enabled && !hasKey)
+            (!dirty && !off && !initial.warning)
           }
         >
           {busy ? "저장 중…" : "설정 저장"}

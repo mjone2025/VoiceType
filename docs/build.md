@@ -21,6 +21,7 @@ npm run tauri dev
 
 ```powershell
 npm run build
+npm test
 cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
 npm run tauri build
 ```

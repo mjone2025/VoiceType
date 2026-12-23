@@ -24,12 +24,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Build frontend
+      - name: Build and test frontend
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npm run build
+          npm test
       - name: Format, lint and test
         working-directory: src-tauri
         shell: pwsh

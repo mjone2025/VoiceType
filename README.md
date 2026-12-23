@@ -24,13 +24,13 @@
 
 1. 내려받은 `.exe` 파일을 실행해 설치한 뒤 시작 메뉴에서 **VoiceType**을 엽니다. [설치 안내](docs/install.md#처음-설치하기)
 2. **OpenAI API 키** 칸에 키를 붙여넣습니다.
-3. **받아쓰기 사용**을 켜고 **직접 설정**을 누릅니다.
-4. 단축키를 지정하고 **설정 저장**을 누릅니다.
+3. **직접 설정**을 누르고 받아쓰기에 쓸 단축키를 지정합니다.
+4. **설정 저장**을 누르면 받아쓰기와 대화 번역을 바로 쓸 수 있습니다.
 
 <details>
 <summary>API 키 입력 예시와 Windows 경고 안내</summary>
 
-![빠른 시작. OpenAI API Keys에서 Create new secret key로 키를 만들고 Copy를 누릅니다. VoiceType의 OpenAI API 키 칸을 클릭하고 Ctrl + V로 붙여넣으면 키가 가려집니다. 받아쓰기를 켜고 원하는 단축키를 지정한 뒤 저장하면 다음 실행부터 키를 자동으로 사용합니다.](docs/images/voicetype-setup.png)
+![빠른 시작. OpenAI API Keys에서 Create new secret key로 키를 만들고 Copy를 누릅니다. VoiceType의 OpenAI API 키 칸을 클릭하고 Ctrl + V로 붙여넣으면 키가 가려집니다. 원하는 단축키를 지정한 뒤 저장하면 다음 실행부터 키를 자동으로 사용합니다.](docs/images/voicetype-setup.png)
 
 - Windows 게시자 서명이 없어 설치할 때 경고가 뜰 수 있습니다. 앱에서 업데이트할 때는 설치 파일의 서명과 버전을 확인합니다.
 - 공식 설치 파일은 [mjone2025/VoiceType의 GitHub Releases](https://github.com/mjone2025/VoiceType/releases/latest)에서만 배포합니다. [설치 파일 위변조 확인 방법](docs/install.md#다운로드만-검증할-때)
@@ -59,7 +59,7 @@
 - 로그인할 때마다 바로 쓰려면 설정 맨 아래에서 [Windows 시작 시 자동 실행](docs/guide.md#windows-시작-시-자동-실행)을 체크하고 저장하세요. 기본값은 꺼짐입니다.
 - **빠른 입력**을 원하면 [AI 문장교정](docs/guide.md#ai-문장교정)을 끄세요. 실시간 미리보기는 유지되고 전사 직후 원문이 입력됩니다.
 - **AI 문장교정**에서 개발 용어와 의학·치의학 용어의 영어 표기를 따로 선택할 수 있습니다. 기본으로 개발 용어만 영어로 바꿉니다.
-- [대화 번역](docs/guide.md#대화-번역) 창에서는 왼쪽 Ctrl로 한국어를, 오른쪽 Ctrl로 상대 언어를 말하세요. 말하는 동안 원문과 번역을 함께 볼 수 있습니다.
+- [대화 번역](docs/guide.md#대화-번역) 창에서는 왼쪽 Shift로 한국어를, 오른쪽 Shift로 상대 언어를 말하세요. 말하는 동안 원문이 보이고, 말을 마치면 번역이 나옵니다.
 
 ![말로 타이핑하기. 글을 쓸 곳을 클릭하고 단축키를 누르면 말한 내용이 화면 아래에 보입니다. 문장교정을 끄면 ‘목요일 아니 금요일에 봐요’가 그대로 입력되고, 켜면 ‘금요일에 봐요.’로 다듬어지는 예시입니다.](docs/images/voicetype-guide.png)
 
@@ -86,8 +86,7 @@
 | --- | --- | --- |
 | 실시간 전사 | Realtime API · `gpt-live-transcribe` | 분당 $0.017 |
 | AI 문장교정 (선택) | Responses API · `gpt-6-luna` | 100만 토큰당 입력 $0.10 · 출력 $0.50 |
-| 실시간 대화 번역 (좌우 Ctrl) | `gpt-realtime-translate` · `gpt-realtime-whisper` | 분당 $0.034 + 원문 전사 별도 과금 시 분당 $0.017 |
-| 텍스트 번역 | Responses API · `gpt-6-luna` | 문장교정과 같은 단가, 음성 자동 감지 시 전사 요금 추가 |
+| 대화 번역 | 실시간 전사와 Responses API · `gpt-6-luna` | 위의 전사 요금과 문장교정 단가. 글자로 입력하면 전사 요금 없음 |
 
 - A4 한 장(300단어)을 3분간 말한 예시입니다. 문장교정을 끄면 전사에 $0.051이 소모됩니다.
 - 문장교정을 켜면 전사문도 OpenAI로 전송됩니다. VoiceType은 [음성과 전사문을 저장하지 않습니다](docs/guide.md#요금과-데이터-처리).

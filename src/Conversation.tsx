@@ -20,6 +20,12 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import {
+  DEFAULT_PATIENT_KEY,
+  DEFAULT_STAFF_KEY,
+  talkKeyName,
+  watchKeys,
+} from "./talkKeys";
 
 // The other person's language, with a notice they can read themselves.
 export const languages: Record<
@@ -28,46 +34,54 @@ export const languages: Record<
     label: string;
     native: string;
     stop: string;
-    draft: string;
     placeholder: string;
     guide: string;
     notice: string;
     // Shown while it is their turn, so they know the microphone is on.
     speakNow: string;
     listening: string;
+    // Shown while they wait for the other side's words.
+    translating: string;
   }
 > = {
   en: {
-    native: "English", stop: "Stop", draft: "Draft", placeholder: "Type a message",
+    native: "English", stop: "Stop", placeholder: "Type a message",
     guide: "Tap English to speak. Tap again to finish.",
-    speakNow: "Please speak now", listening: "Listening…",
+    speakNow: "Please speak now", listening: "Listening…", translating: "Translating…",
     label: "영어 (English)",
     notice: "This is an AI translation and may contain errors.",
   },
   zh: {
-    native: "中文", stop: "结束", draft: "暂译", placeholder: "输入消息",
+    native: "中文", stop: "结束", placeholder: "输入消息",
     guide: "点击中文按钮开始说话，再点一次结束。", label: "중국어 (中文)", notice: "这是AI翻译，可能有误。",
-    speakNow: "请现在说话", listening: "正在听…" },
+    speakNow: "请现在说话", listening: "正在听…", translating: "正在翻译…" },
   ja: {
-    native: "日本語", stop: "終了", draft: "仮訳", placeholder: "メッセージを入力",
+    native: "日本語", stop: "終了", placeholder: "メッセージを入力",
     guide: "日本語のボタンを押して話し、もう一度押すと終了します。",
-    speakNow: "どうぞお話しください", listening: "聞いています…",
+    speakNow: "どうぞお話しください", listening: "聞いています…", translating: "翻訳中…",
     label: "일본어 (日本語)",
     notice: "AIによる翻訳のため、誤りが含まれる場合があります。",
   },
   vi: {
-    native: "Tiếng Việt", stop: "Dừng", draft: "Bản tạm", placeholder: "Nhập tin nhắn",
+    native: "Tiếng Việt", stop: "Dừng", placeholder: "Nhập tin nhắn",
     guide: "Nhấn Tiếng Việt để nói. Nhấn lần nữa để kết thúc.",
-    speakNow: "Xin mời nói", listening: "Đang nghe…",
+    speakNow: "Xin mời nói", listening: "Đang nghe…", translating: "Đang dịch…",
     label: "베트남어 (Tiếng Việt)",
     notice: "Đây là bản dịch bằng AI và có thể có sai sót.",
   },
   ru: {
-    native: "Русский", stop: "Стоп", draft: "Черновик", placeholder: "Введите сообщение",
+    native: "Русский", stop: "Стоп", placeholder: "Введите сообщение",
     guide: "Нажмите «Русский», чтобы говорить. Нажмите ещё раз, чтобы закончить.",
-    speakNow: "Говорите, пожалуйста", listening: "Слушаю…",
+    speakNow: "Говорите, пожалуйста", listening: "Слушаю…", translating: "Перевожу…",
     label: "러시아어 (Русский)",
     notice: "Это перевод, выполненный ИИ. В нём возможны ошибки.",
+  },
+  fr: {
+    native: "Français", stop: "Terminer", placeholder: "Saisissez un message",
+    guide: "Appuyez sur Français pour parler. Appuyez à nouveau pour terminer.",
+    speakNow: "Vous pouvez parler", listening: "Écoute en cours…", translating: "Traduction en cours…",
+    label: "프랑스어 (Français)",
+    notice: "Ceci est une traduction automatique par IA et peut contenir des erreurs.",
   },
 };
 
@@ -84,12 +98,23 @@ type Turn = {
 type TurnEvent = Partial<Turn> & {
   id: number;
   removed?: boolean;
+  // The next words of a turn that is still being spoken.
   sourceDelta?: string;
-  translationDelta?: string;
 };
 type Speaker = "staff" | "patient" | "auto";
-type Status = { phase: "live" | "working" | "note"; text: string; speaker?: Speaker };
-type Translation = { shortcut: string; language: string };
+type Status = {
+  phase: "live" | "working" | "note";
+  text: string;
+  speaker?: Speaker;
+  outcome?: "done" | "silent" | "cancelled" | "failed";
+};
+type Translation = {
+  ready?: boolean;
+  shortcut: string;
+  language: string;
+  staffKey?: string;
+  patientKey?: string;
+};
 const SHOWN = 50;
 
 // Only a start event can create a bubble. After clear/cancel, late deltas
@@ -103,10 +128,9 @@ function updateTurns(all: Turn[], event: TurnEvent): Turn[] {
   }
   const turn = all[at];
   if (turn.phase === "done" || turn.phase === "failed") return all;
-  const { sourceDelta, translationDelta, ...changes } = event;
+  const { sourceDelta, ...changes } = event;
   const next = { ...turn, ...changes };
   if (sourceDelta) next.source += sourceDelta;
-  if (translationDelta) next.translation = (next.translation ?? "") + translationDelta;
   const result = all.slice();
   result[at] = next;
   return result;
@@ -116,30 +140,26 @@ function updateTurns(all: Turn[], event: TurnEvent): Turn[] {
 // `copy` and `retry` are offered once a turn has ended.
 function Bubble({
   turn,
+  hearing,
   copied,
   onCopy,
   onRetry,
 }: {
   turn: Turn;
+  hearing: boolean;
   copied: boolean;
   onCopy: () => void;
   onRetry?: () => void;
 }) {
   const staff = turn.from === "ko";
-  const interim = turn.phase === "listening" || turn.phase === "finishing";
   const language = languages[staff ? turn.to : turn.from] ?? languages.en;
-  const done = !interim && !turn.failed && !!turn.translation;
+  const done = !turn.failed && !!turn.translation;
   return (
-    <li className={staff ? "ours" : "theirs"} aria-busy={interim}>
+    <li className={staff ? "ours" : "theirs"} aria-busy={!done && !turn.failed}>
       <div className="turn-label">
         <span className="speaker-name" lang={turn.from}>
           {staff ? "한국어" : language.native}
         </span>
-        {interim && (
-          <span className="interim">
-            {turn.phase === "finishing" ? "마무리 중" : "임시 번역"} · {language.draft}
-          </span>
-        )}
         {done && (
           <button
             type="button"
@@ -163,15 +183,18 @@ function Bubble({
             </button>
           )}
         </p>
-      ) : turn.translation ? (
+      ) : done ? (
         <p className="means" lang={turn.to}>{turn.translation}</p>
-      ) : turn.phase === "listening" && !turn.source ? (
+      ) : turn.phase === "listening" ? (
         // The speaker reads this, so it is in the speaker's language.
         <p className="means pending" lang={turn.from}>
-          {staff ? "듣고 있어요…" : language.listening}
+          {!hearing ? "…" : staff ? "듣고 있어요…" : language.listening}
         </p>
       ) : (
-        <p className="means pending">번역 중…</p>
+        // The other person waits for this, so it is in theirs.
+        <p className="means pending" lang={turn.to}>
+          {staff ? language.translating : "번역 중…"}
+        </p>
       )}
     </li>
   );
@@ -188,58 +211,6 @@ function savedSize() {
   return Number.isInteger(saved) && saved >= 0 && saved < SIZES.length ? saved : 0;
 }
 
-// This listener only runs inside the focused conversation WebView.
-// Keep the physical side until release. A chord, click, scroll, or leaving
-// the window cancels the tap without suppressing normal keyboard actions.
-function watchCtrl(tap: (side: Speaker) => void, show: (side: Speaker | null) => void) {
-  let held: Speaker | null = null;
-  let pointer = false;
-  const reset = () => {
-    held = null;
-    show(null);
-  };
-  const side = (e: KeyboardEvent) => {
-    // ControlRight is also sent by Korean layouts that map the key to Hanja.
-    if (e.code === "ControlRight" || (e.key === "Control" && e.location === 2)) return "patient";
-    if (e.code === "ControlLeft" || (e.key === "Control" && e.location === 1)) return "staff";
-    return null;
-  };
-  const down = (e: KeyboardEvent) => {
-    const key = side(e);
-    if (e.repeat && key && held === key) return;
-    if (!key || pointer || held || e.repeat || e.shiftKey || e.metaKey || e.altKey) {
-      reset();
-      return;
-    }
-    held = key;
-    show(key);
-    if (e.key === "HanjaMode") e.preventDefault();
-  };
-  const up = (e: KeyboardEvent) => {
-    const key = held;
-    reset();
-    if (key && key === side(e) && !e.altKey && !e.metaKey && !e.shiftKey) tap(key);
-  };
-  const press = () => { pointer = true; reset(); };
-  const release = () => { pointer = false; reset(); };
-  window.addEventListener("keydown", down, true);
-  window.addEventListener("keyup", up, true);
-  window.addEventListener("pointerdown", press, true);
-  window.addEventListener("pointerup", release, true);
-  window.addEventListener("pointercancel", release, true);
-  window.addEventListener("wheel", reset, true);
-  window.addEventListener("blur", release);
-  return () => {
-    window.removeEventListener("keydown", down, true);
-    window.removeEventListener("keyup", up, true);
-    window.removeEventListener("pointerdown", press, true);
-    window.removeEventListener("pointerup", release, true);
-    window.removeEventListener("pointercancel", release, true);
-    window.removeEventListener("wheel", reset, true);
-    window.removeEventListener("blur", release);
-  };
-}
-
 export function Conversation() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [status, setStatus] = useState<Status>({ phase: "note", text: "" });
@@ -251,22 +222,34 @@ export function Conversation() {
   const [active, setActive] = useState<Speaker>("auto");
   const [held, setHeld] = useState<Speaker | null>(null);
   const [pending, setPending] = useState(false);
-  // Ctrl only reaches this window while it has the keyboard focus.
+  // The talk keys only reach this window while it has the keyboard focus.
   const [focused, setFocused] = useState(document.hasFocus());
   const [size, setSize] = useState(savedSize);
   const [seconds, tick] = useState(0);
+  // A microphone can need seconds to start. Its first level shows that it is on.
+  const [hearing, setHearing] = useState(false);
   const [copied, setCopied] = useState(0);
   const [confirming, confirm] = useState(false);
-  const started = useRef(0);
   const submitting = useRef(false);
+  // The other side's turn, asked for while this one was still going.
+  const [next, setNext] = useState<Speaker | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLLIElement>(null);
   const other = languages[use.language] ?? languages.en;
+  const staffKey = talkKeyName(use.staffKey || DEFAULT_STAFF_KEY);
+  const patientKey = talkKeyName(use.patientKey || DEFAULT_PATIENT_KEY);
+  const keys = useRef({ staff: DEFAULT_STAFF_KEY, patient: DEFAULT_PATIENT_KEY });
+  keys.current = {
+    staff: use.staffKey || DEFAULT_STAFF_KEY,
+    patient: use.patientKey || DEFAULT_PATIENT_KEY,
+  };
   const live = status.phase === "live";
   const busy = live || status.phase === "working" || pending;
-  const enabled = !!use.shortcut;
+  // A saved API key is all the window needs.
+  const enabled = use.ready ?? !!use.shortcut;
 
   function clear() {
+    setNext(null);
     setTurns([]);
     setDraft("");
     setAuthor("auto");
@@ -292,18 +275,19 @@ export function Conversation() {
   }
 
   // A failed turn keeps what was heard, so it can be translated without
-  // saying it again.
-  function retry(turn: Turn) {
+  // saying it again. It stays until the app has taken the new request.
+  async function retry(turn: Turn) {
     if (!enabled || busy) return;
-    setTurns((all) => all.filter((item) => item.id !== turn.id));
-    void submit("translate_text", {
+    const taken = await submit("translate_text", {
       text: turn.source,
       speaker: turn.from === "ko" ? "staff" : "patient",
     });
+    if (taken) setTurns((all) => all.filter((item) => item.id !== turn.id));
   }
 
+  // Returns whether the app took the request.
   async function submit(command: string, args: Record<string, unknown>) {
-    if (submitting.current) return;
+    if (submitting.current) return false;
     submitting.current = true;
     setPending(true);
     setError("");
@@ -313,8 +297,10 @@ export function Conversation() {
         setDraft((value) => value === draft ? "" : value);
         field.current?.focus();
       }
+      return true;
     } catch (err) {
       setError(typeof err === "string" ? err : "요청을 처리하지 못했습니다.");
+      return false;
     } finally {
       submitting.current = false;
       setPending(false);
@@ -322,9 +308,33 @@ export function Conversation() {
   }
 
   function speak(speaker: Speaker) {
-    if (!enabled || (busy && !(live && active === speaker))) return;
-    void submit("conversation_mic", { speaker, stop: live });
+    if (!enabled) return;
+    if (live && active === speaker) {
+      setNext(null);
+      void submit("conversation_mic", { speaker, stop: true });
+      return;
+    }
+    if (busy) {
+      // The other side answers: end this turn, then start theirs.
+      if (speaker === active || speaker === "auto") return;
+      setNext((queued) => (queued === speaker ? null : speaker));
+      if (live) void invoke("conversation_mic", { speaker: active, stop: true }).catch(() => {});
+      return;
+    }
+    setNext(null);
+    void submit("conversation_mic", { speaker, stop: false });
   }
+
+  // Start the queued side as soon as the previous turn is done.
+  useEffect(() => {
+    if (!next || busy) return;
+    if (!enabled || error) {
+      setNext(null);
+      return;
+    }
+    setNext(null);
+    void submit("conversation_mic", { speaker: next, stop: false });
+  }, [next, busy, enabled, error]);
 
   function send() {
     if (enabled && !busy && draft.trim()) {
@@ -337,21 +347,29 @@ export function Conversation() {
   });
 
   useEffect(() => {
-    const unwatch = watchCtrl(tap, setHeld);
+    const unwatch = watchKeys(() => keys.current, tap, setHeld);
     const events = [
       listen<Status>("status", (e) => {
         const next = e.payload;
         if (next.speaker) setActive(next.speaker);
         if (next.phase === "live" && !next.text) {
           level(Array(12).fill(0));
-          started.current = performance.now();
+          setHearing(false);
           tick(0);
         }
-        if (next.phase === "note") setActive("auto");
+        if (next.phase === "note") {
+          setActive("auto");
+          // A cancelled or failed turn does not hand over to the queued side.
+          // One without a voice does: there is nothing to say again.
+          if (next.outcome !== "done" && next.outcome !== "silent") setNext(null);
+        }
         setError("");
         setStatus(next);
       }),
-      listen<number>("meter", (e) => level((prev) => [...prev.slice(1), e.payload])),
+      listen<number>("meter", (e) => {
+        setHearing(true);
+        level((prev) => [...prev.slice(1), e.payload]);
+      }),
       listen<TurnEvent>("turn", (e) => setTurns((all) => updateTurns(all, e.payload))),
       listen<Translation>("translation-changed", (e) => setUse(e.payload)),
       listen("clear", clear),
@@ -373,13 +391,14 @@ export function Conversation() {
     end.current?.scrollIntoView({ block: "end" });
   }, [turns, status.phase, size]);
   useEffect(() => {
-    if (!live) return;
+    if (!live || !hearing) return;
+    const start = performance.now();
     const timer = setInterval(
-      () => tick(Math.floor((performance.now() - started.current) / 1000)),
+      () => tick(Math.floor((performance.now() - start) / 1000)),
       1000,
     );
     return () => clearInterval(timer);
-  }, [live]);
+  }, [live, hearing]);
   useEffect(() => {
     // An unanswered "really clear?" goes back to the plain button.
     if (!confirming) return;
@@ -390,20 +409,20 @@ export function Conversation() {
   function mic(side: "staff" | "patient") {
     const staff = side === "staff";
     const recording = live && active === side;
-    const shortcut = staff ? "왼쪽 Ctrl" : "오른쪽 Ctrl";
+    const shortcut = staff ? staffKey : patientKey;
     const language = staff ? "한국어" : other.native;
     return (
       <button
         type="button"
         className={`speaker ${side}`}
-        disabled={!enabled || (busy && !recording) || pending}
+        disabled={!enabled || (pending && !live)}
         aria-pressed={recording}
-        data-held={held === side}
+        data-held={held === side || next === side}
         aria-label={`${language} ${recording ? "말하기 종료" : "말하기"} · ${shortcut}`}
         title={
           focused
-            ? `${shortcut}을 한 번 눌러 시작하고 다시 눌러 마칩니다.`
-            : "이 창을 한 번 클릭한 뒤에 Ctrl 키가 작동합니다."
+            ? `${shortcut} 키를 한 번 눌러 시작하고 다시 눌러 마칩니다.`
+            : `이 창을 한 번 클릭한 뒤에 ${shortcut} 키가 작동합니다.`
         }
         onClick={() => speak(side)}
       >
@@ -493,7 +512,7 @@ export function Conversation() {
       </div>
       <p className="talk-notice">
         <span lang={use.language}>{other.notice}</span>
-        <span>말하는 동안에는 임시 번역입니다. 중요한 내용은 다시 확인하세요.</span>
+        <span>AI 번역이라 틀릴 수 있습니다. 중요한 내용은 다시 확인하세요.</span>
       </p>
       <ol className="turns" aria-live="polite">
         {!turns.length && !busy && (
@@ -501,18 +520,18 @@ export function Conversation() {
             {enabled ? (
               <>
                 <strong>말할 사람의 언어 버튼을 누르고 말하세요.</strong>
-                <span>말하는 동안 번역이 표시됩니다. 같은 버튼을 다시 눌러 마치세요.</span>
+                <span>말을 마치고 같은 버튼을 다시 누르면 번역됩니다.</span>
                 <span className="talk-keys">
-                  <kbd>왼쪽 Ctrl</kbd> 한국어
+                  <kbd>{staffKey}</kbd> 한국어
                   <i aria-hidden />
-                  <kbd>오른쪽 Ctrl</kbd> <span lang={use.language}>{other.native}</span>
+                  <kbd>{patientKey}</kbd> <span lang={use.language}>{other.native}</span>
                 </span>
                 <span className="talk-guide" lang={use.language}>{other.guide}</span>
               </>
             ) : (
               <>
-                <strong>대화 번역이 꺼져 있습니다.</strong>
-                <span>설정에서 받아쓰기를 켜고 대화 번역 단축키를 지정한 뒤 저장하세요.</span>
+                <strong>아직 번역을 사용할 수 없습니다.</strong>
+                <span>설정에서 OpenAI API 키를 확인하고 저장하세요.</span>
                 <button type="button" onClick={() => void invoke("open_settings")}>
                   설정 열기
                 </button>
@@ -524,9 +543,10 @@ export function Conversation() {
           <Bubble
             key={turn.id}
             turn={turn}
+            hearing={hearing}
             copied={copied === turn.id}
             onCopy={() => void copy(turn)}
-            onRetry={enabled && !busy ? () => retry(turn) : undefined}
+            onRetry={enabled && !busy ? () => void retry(turn) : undefined}
           />
         ))}
         <li className="talk-end" aria-hidden ref={end} />
@@ -541,7 +561,9 @@ export function Conversation() {
                 ))}
               </div>
               <span className="heard">
-                {active === "patient" ? (
+                {!hearing ? (
+                  <span className="waking">마이크를 켜는 중입니다…</span>
+                ) : active === "patient" ? (
                   // The other person reads this to know it is their turn.
                   <span lang={use.language}>
                     <b>{other.speakNow}</b>
@@ -569,12 +591,16 @@ export function Conversation() {
             </span>
           ) : enabled && !focused ? (
             <span className="talk-focus">
-              Ctrl 키로 말하려면 이 창을 한 번 클릭하세요.
+              {staffKey}·{patientKey} 키로 말하려면 이 창을 한 번 클릭하세요.
             </span>
           ) : (
             <span>OpenAI로 전송됩니다. 개인정보는 제외하세요.</span>
           )}
-          {!live && <small className="talk-cost" title="음성 번역 $0.034 + 원문 전사 $0.017 별도 과금 가정">음성 번역 · 분당 약 $0.051</small>}
+          {!live && (
+            <small className="talk-cost" title="말한 시간만큼 드는 요금입니다. 번역 요금은 문장마다 $0.001보다 적습니다.">
+              음성 번역 · 분당 약 $0.017
+            </small>
+          )}
         </div>
         <div className="speakers">
           {mic("staff")}

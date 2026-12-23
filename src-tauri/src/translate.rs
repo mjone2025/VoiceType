@@ -5,12 +5,13 @@ use serde_json::{json, Value};
 
 // The other person's language: its code for transcription and its English name
 // for the translation request.
-const LANGUAGES: [(&str, &str); 5] = [
+const LANGUAGES: [(&str, &str); 6] = [
     ("en", "English"),
     ("zh", "Chinese (Simplified)"),
     ("ja", "Japanese"),
     ("vi", "Vietnamese"),
     ("ru", "Russian"),
+    ("fr", "French"),
 ];
 pub const DEFAULT_LANGUAGE: &str = "en";
 
@@ -68,8 +69,12 @@ fn request(from: &str, to: &str, other: &str, text: &str) -> Value {
             "Return only the translation, without commentary, quotes, romanization or the original text. ",
             "Use natural, polite spoken language. In Korean use 존댓말 with the -요 ending. ",
             "Preserve the meaning exactly: negatives, numbers, tooth numbers, left and right, dates, times, prices, drug names and doses. ",
+            // Without this, 이 주 뒤 목요일 became next Thursday, a week too early.
+            "Numbers may be spelled out in Korean: 이 주 뒤 is in two weeks, 이 번 치아 is tooth 2, but 이번 주 is this week. ",
+            "Do not guess the gender or age of the person addressed. Where the target language needs a form of address, use a neutral one. ",
             "Use the standard dental and medical terms of the target language, and prefer plain words that a patient understands. ",
-            "Do not add, omit, soften or explain anything, and never give advice of your own. ",
+            // Without the second sentence, one misheard appointment in five got an invented date.
+            "Do not add, omit, soften or explain anything. Never add a date, name or number that was not said, and never give advice of your own. ",
             "If a word makes no sense, keep it as it is instead of guessing. ",
             "If the text is already in {to}, return it unchanged."
         ),
@@ -127,7 +132,7 @@ mod tests {
 
     #[test]
     fn only_listed_languages_are_offered() {
-        for code in ["en", "zh", "ja", "vi", "ru"] {
+        for code in ["en", "zh", "ja", "vi", "ru", "fr"] {
             assert!(supports(code));
         }
         for code in ["", "ko", "xx", "EN"] {

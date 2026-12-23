@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { AudioLines } from "lucide-react";
 
@@ -11,32 +11,35 @@ export function Overlay() {
   const [s, update] = useState<Status>({ phase: "note", text: "" });
   const [bars, level] = useState<number[]>(Array(12).fill(0));
   const [seconds, tick] = useState(0);
-  const started = useRef(0);
+  // A microphone can need seconds to start. Its first level shows that it is on.
+  const [hearing, setHearing] = useState(false);
   useEffect(() => {
     const events = [
       listen<Status>("status", (e) => {
         if (e.payload.phase === "live" && !e.payload.text) {
-          started.current = performance.now();
+          setHearing(false);
           tick(0);
           level(Array(12).fill(0));
         }
         update(e.payload);
       }),
-      listen<number>("meter", (e) =>
-        level((prev) => [...prev.slice(1), e.payload]),
-      ),
+      listen<number>("meter", (e) => {
+        setHearing(true);
+        level((prev) => [...prev.slice(1), e.payload]);
+      }),
     ];
     return () => events.forEach((p) => void p.then((unlisten) => unlisten()));
   }, []);
+  const live = s.phase === "live";
   useEffect(() => {
-    if (s.phase !== "live") return;
+    if (!live || !hearing) return;
+    const start = performance.now();
     const timer = setInterval(
-      () => tick(Math.floor((performance.now() - started.current) / 1000)),
+      () => tick(Math.floor((performance.now() - start) / 1000)),
       1000,
     );
     return () => clearInterval(timer);
-  }, [s.phase]);
-  const live = s.phase === "live";
+  }, [live, hearing]);
   if (!live && !s.text) return null;
   return (
     <aside className="overlay">
@@ -50,11 +53,13 @@ export function Overlay() {
         <AudioLines />
       )}
       <div className={live ? "words live" : "words"}>
-        <span>
-          {live
-            ? Array.from(s.text).slice(-60).join("") || "듣고 있어요"
-            : s.text}
-        </span>
+        {live && !hearing ? (
+          <span className="waking">마이크를 켜는 중입니다</span>
+        ) : (
+          <span>
+            {live ? Array.from(s.text).slice(-60).join("") || "듣고 있어요" : s.text}
+          </span>
+        )}
       </div>
       {s.phase === "kept" && (
         <small>
