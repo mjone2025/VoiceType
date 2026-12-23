@@ -10,11 +10,16 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::mpsc,
-    time::{sleep, Duration, Instant},
+    time::{interval, sleep, Duration, Instant},
 };
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 const FRAME: usize = PCM_PER_SECOND / 5;
+const FRAME_TIME: Duration = Duration::from_millis(200);
+// The original is written down in real time, a little behind the audio, and
+// closing the session drops the words that are still missing. A second of
+// silence at the pace of live audio lets it finish. Sent at once, it does not.
+const TAIL_FRAMES: u32 = 5;
 const CONFIG: &str = "실시간 번역을 시작하지 못했습니다. 모델 접근 권한과 언어를 확인하세요.";
 const INTERRUPTED: &str = "번역 연결이 끊겼습니다. 다시 말해 주세요.";
 const TIMEOUT: &str = "번역을 마무리하지 못했습니다. 다시 말해 주세요.";
@@ -71,6 +76,8 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     let mut ready = false;
     let mut closing = false;
     let mut translated = false;
+    let mut tail = 0;
+    let mut pace = interval(FRAME_TIME);
     let mut buffer = Vec::with_capacity(FRAME);
     let deadline = sleep(Duration::from_secs(8));
     tokio::pin!(deadline);
@@ -90,10 +97,18 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
                     if !buffer.is_empty() {
                         append(&mut ws, &buffer, meter).await?;
                     }
-                    // Translated words may still arrive after the speaker stops.
-                    send(&mut ws, json!({"type":"session.close"})).await?;
+                    // Words may still arrive after the speaker stops.
                     closing = true;
+                    tail = TAIL_FRAMES;
+                    pace.reset();
                     deadline.as_mut().reset(Instant::now() + Duration::from_secs(15));
+                }
+            }
+            _ = pace.tick(), if tail > 0 => {
+                append(&mut ws, &[0; FRAME], meter).await?;
+                tail -= 1;
+                if tail == 0 {
+                    send(&mut ws, json!({"type":"session.close"})).await?;
                 }
             }
             message = ws.next() => {
@@ -160,6 +175,19 @@ mod tests {
         serde_json::from_str(message.to_text().unwrap()).unwrap()
     }
 
+    // Everything the microphone and the silence after it sent before the close.
+    async fn until_close(ws: &mut Socket) -> Vec<u8> {
+        let mut pcm = Vec::new();
+        loop {
+            let event = read(ws).await;
+            if event["type"] == "session.close" {
+                return pcm;
+            }
+            assert_eq!(event["type"], "session.input_audio_buffer.append");
+            pcm.extend(STANDARD.decode(event["audio"].as_str().unwrap()).unwrap());
+        }
+    }
+
     async fn configure(ws: &mut Socket, language: &str) {
         let event = read(ws).await;
         assert_eq!(event["type"], "session.update");
@@ -223,13 +251,13 @@ mod tests {
             assert_eq!(events.recv().await.unwrap(), ("ko", "내일".into()));
             assert_eq!(events.recv().await.unwrap(), ("en", "Tomorrow".into()));
             audio.send(vec![2; FRAME / 5]).await.unwrap();
+            let released = Instant::now();
             drop(audio);
-            let tail = read(&mut server).await;
-            assert_eq!(
-                STANDARD.decode(tail["audio"].as_str().unwrap()).unwrap(),
-                vec![2; FRAME / 5]
-            );
-            assert_eq!(read(&mut server).await["type"], "session.close");
+            let end = until_close(&mut server).await;
+            assert!(released.elapsed() >= FRAME_TIME * TAIL_FRAMES);
+            let (speech, silence) = end.split_at(FRAME / 5);
+            assert_eq!(speech, vec![2; FRAME / 5]);
+            assert_eq!(silence, vec![0; PCM_PER_SECOND]);
             send(
                 &mut server,
                 json!({"type":"session.input_transcript.delta","delta":" 오후"}),
@@ -248,14 +276,14 @@ mod tests {
             assert_eq!(events.recv().await.unwrap(), ("ko", " 오후".into()));
             assert_eq!(events.recv().await.unwrap(), ("en", " afternoon".into()));
         };
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
             let (result, _) = tokio::join!(listen, talk);
             assert_eq!(result, Ok(()));
         })
         .await
         .unwrap();
         let total = meter.lock().unwrap().today_estimate();
-        assert!((total.seconds - 0.24).abs() < 1e-9);
+        assert!((total.seconds - 1.24).abs() < 1e-9);
     }
 
     #[tokio::test]
@@ -291,11 +319,7 @@ mod tests {
             let meter = Meter::default();
             let fake = async {
                 configure(&mut server, "ko").await;
-                assert_eq!(
-                    read(&mut server).await["type"],
-                    "session.input_audio_buffer.append"
-                );
-                assert_eq!(read(&mut server).await["type"], "session.close");
+                until_close(&mut server).await;
                 if partial {
                     send(
                         &mut server,
