@@ -1237,7 +1237,7 @@ fn launch_turn(
 fn ensure_conversation_idle(state: &State) -> Result<()> {
     // The window starts from its own button; no translation shortcut is needed.
     if !state.cfg.enabled {
-        return Err("설정에서 받아쓰기를 켜고 저장하세요.");
+        return Err("설정에서 ‘받아쓰기·대화 번역 사용’을 체크하고 저장하세요.");
     }
     if state.translations.len() >= MAX_TRANSLATIONS {
         return Err(BACKLOG);

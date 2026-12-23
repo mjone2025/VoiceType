@@ -533,8 +533,8 @@ export function Conversation() {
               </>
             ) : (
               <>
-                <strong>받아쓰기가 꺼져 있어 번역할 수 없습니다.</strong>
-                <span>설정의 받아쓰기 탭에서 받아쓰기를 켜고 저장하세요.</span>
+                <strong>아직 번역을 사용할 수 없습니다.</strong>
+                <span>설정 위쪽에서 ‘받아쓰기·대화 번역 사용’을 체크하고 저장하세요.</span>
                 <button type="button" onClick={() => void invoke("open_settings")}>
                   설정 열기
                 </button>

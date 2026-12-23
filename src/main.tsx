@@ -471,7 +471,7 @@ function Settings() {
                 title={
                   translateReady
                     ? "대화 번역 창을 엽니다. 트레이 메뉴에서도 열 수 있습니다."
-                    : "받아쓰기를 켜고 저장한 뒤에 시작할 수 있습니다."
+                    : "위쪽의 ‘받아쓰기·대화 번역 사용’을 체크하고 저장한 뒤에 시작할 수 있습니다."
                 }
                 onClick={() => void invoke("open_conversation")}
               >
@@ -548,7 +548,7 @@ function Settings() {
                 <>
                   <br />
                   <span className="error">
-                    받아쓰기 탭에서 받아쓰기를 켜고 저장하면 번역을 시작할 수 있습니다.
+                    위쪽의 ‘받아쓰기·대화 번역 사용’을 체크하고 저장하면 번역을 시작할 수 있습니다.
                   </span>
                 </>
               )}
@@ -595,7 +595,7 @@ function Settings() {
                 설정을 저장했습니다.
               </>
             ) : cfg.enabled && !hasKey ? (
-              "받아쓰기를 켜려면 API 키를 입력하세요."
+              "받아쓰기와 대화 번역을 사용하려면 API 키를 입력하세요."
             ) : noDictationKey && dirty ? (
               "받아쓰기 단축키 없이 저장하면 대화 번역만 쓸 수 있습니다."
             ) : key.trim() ? (
