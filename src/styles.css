@@ -637,6 +637,15 @@ button:disabled {
 .words.live span {
   flex: none;
 }
+/* Only seen when the microphone is slow. Most start before this appears. */
+.waking {
+  animation: waking 0.1s 0.4s backwards;
+}
+@keyframes waking {
+  from {
+    opacity: 0;
+  }
+}
 .overlay small {
   color: #c4dcd1;
   white-space: nowrap;

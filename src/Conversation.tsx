@@ -140,11 +140,13 @@ function updateTurns(all: Turn[], event: TurnEvent): Turn[] {
 // `copy` and `retry` are offered once a turn has ended.
 function Bubble({
   turn,
+  hearing,
   copied,
   onCopy,
   onRetry,
 }: {
   turn: Turn;
+  hearing: boolean;
   copied: boolean;
   onCopy: () => void;
   onRetry?: () => void;
@@ -192,7 +194,7 @@ function Bubble({
       ) : turn.phase === "listening" && !turn.source ? (
         // The speaker reads this, so it is in the speaker's language.
         <p className="means pending" lang={turn.from}>
-          {staff ? "듣고 있어요…" : language.listening}
+          {!hearing ? "…" : staff ? "듣고 있어요…" : language.listening}
         </p>
       ) : (
         <p className="means pending">번역 중…</p>
@@ -227,9 +229,10 @@ export function Conversation() {
   const [focused, setFocused] = useState(document.hasFocus());
   const [size, setSize] = useState(savedSize);
   const [seconds, tick] = useState(0);
+  // A microphone can need seconds to start. Its first level shows that it is on.
+  const [hearing, setHearing] = useState(false);
   const [copied, setCopied] = useState(0);
   const [confirming, confirm] = useState(false);
-  const started = useRef(0);
   const submitting = useRef(false);
   // The other side's turn, asked for while this one was still going.
   const [next, setNext] = useState<Speaker | null>(null);
@@ -354,7 +357,7 @@ export function Conversation() {
         if (next.speaker) setActive(next.speaker);
         if (next.phase === "live" && !next.text) {
           level(Array(12).fill(0));
-          started.current = performance.now();
+          setHearing(false);
           tick(0);
         }
         if (next.phase === "note") {
@@ -366,7 +369,10 @@ export function Conversation() {
         setError("");
         setStatus(next);
       }),
-      listen<number>("meter", (e) => level((prev) => [...prev.slice(1), e.payload])),
+      listen<number>("meter", (e) => {
+        setHearing(true);
+        level((prev) => [...prev.slice(1), e.payload]);
+      }),
       listen<TurnEvent>("turn", (e) => setTurns((all) => updateTurns(all, e.payload))),
       listen<Translation>("translation-changed", (e) => setUse(e.payload)),
       listen("clear", clear),
@@ -388,13 +394,14 @@ export function Conversation() {
     end.current?.scrollIntoView({ block: "end" });
   }, [turns, status.phase, size]);
   useEffect(() => {
-    if (!live) return;
+    if (!live || !hearing) return;
+    const start = performance.now();
     const timer = setInterval(
-      () => tick(Math.floor((performance.now() - started.current) / 1000)),
+      () => tick(Math.floor((performance.now() - start) / 1000)),
       1000,
     );
     return () => clearInterval(timer);
-  }, [live]);
+  }, [live, hearing]);
   useEffect(() => {
     // An unanswered "really clear?" goes back to the plain button.
     if (!confirming) return;
@@ -539,6 +546,7 @@ export function Conversation() {
           <Bubble
             key={turn.id}
             turn={turn}
+            hearing={hearing}
             copied={copied === turn.id}
             onCopy={() => void copy(turn)}
             onRetry={enabled && !busy ? () => void retry(turn) : undefined}
@@ -556,7 +564,9 @@ export function Conversation() {
                 ))}
               </div>
               <span className="heard">
-                {active === "patient" ? (
+                {!hearing ? (
+                  <span className="waking">마이크를 켜는 중입니다…</span>
+                ) : active === "patient" ? (
                   // The other person reads this to know it is their turn.
                   <span lang={use.language}>
                     <b>{other.speakNow}</b>
