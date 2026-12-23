@@ -23,9 +23,8 @@ import {
 import {
   DEFAULT_PATIENT_KEY,
   DEFAULT_STAFF_KEY,
-  otherModifier,
   talkKeyName,
-  talkKeyOf,
+  watchKeys,
 } from "./talkKeys";
 
 // The other person's language, with a notice they can read themselves.
@@ -211,65 +210,6 @@ const SIZES = [1, 1.3, 1.65];
 function savedSize() {
   const saved = Number(localStorage.getItem("talk-size"));
   return Number.isInteger(saved) && saved >= 0 && saved < SIZES.length ? saved : 0;
-}
-
-// This listener only runs inside the focused conversation WebView.
-// Keep the physical side until release. A chord, click, scroll, or leaving
-// the window cancels the tap without suppressing normal keyboard actions.
-function watchKeys(
-  keys: () => { staff: string; patient: string },
-  tap: (side: Speaker) => void,
-  show: (side: Speaker | null) => void,
-) {
-  let held: Speaker | null = null;
-  let pointer = false;
-  const reset = () => {
-    held = null;
-    show(null);
-  };
-  const side = (e: KeyboardEvent): Speaker | null => {
-    const code = talkKeyOf(e);
-    if (!code) return null;
-    const { staff, patient } = keys();
-    return code === staff ? "staff" : code === patient ? "patient" : null;
-  };
-  const down = (e: KeyboardEvent) => {
-    const key = side(e);
-    // A function key chosen for talking must not also reload or open help.
-    if (key && /^F\d/.test(e.code)) e.preventDefault();
-    if (e.repeat && key && held === key) return;
-    const code = talkKeyOf(e) ?? "";
-    if (!key || pointer || held || e.repeat || otherModifier(e, code)) {
-      reset();
-      return;
-    }
-    held = key;
-    show(key);
-    if (e.key === "HanjaMode") e.preventDefault();
-  };
-  const up = (e: KeyboardEvent) => {
-    const key = held;
-    reset();
-    if (key && key === side(e) && !otherModifier(e, talkKeyOf(e) ?? "")) tap(key);
-  };
-  const press = () => { pointer = true; reset(); };
-  const release = () => { pointer = false; reset(); };
-  window.addEventListener("keydown", down, true);
-  window.addEventListener("keyup", up, true);
-  window.addEventListener("pointerdown", press, true);
-  window.addEventListener("pointerup", release, true);
-  window.addEventListener("pointercancel", release, true);
-  window.addEventListener("wheel", reset, true);
-  window.addEventListener("blur", release);
-  return () => {
-    window.removeEventListener("keydown", down, true);
-    window.removeEventListener("keyup", up, true);
-    window.removeEventListener("pointerdown", press, true);
-    window.removeEventListener("pointerup", release, true);
-    window.removeEventListener("pointercancel", release, true);
-    window.removeEventListener("wheel", reset, true);
-    window.removeEventListener("blur", release);
-  };
 }
 
 export function Conversation() {
