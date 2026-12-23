@@ -105,7 +105,7 @@ type Status = {
   phase: "live" | "working" | "note";
   text: string;
   speaker?: Speaker;
-  outcome?: "done" | "cancelled" | "failed";
+  outcome?: "done" | "silent" | "cancelled" | "failed";
 };
 type Translation = {
   ready?: boolean;
@@ -275,18 +275,19 @@ export function Conversation() {
   }
 
   // A failed turn keeps what was heard, so it can be translated without
-  // saying it again.
-  function retry(turn: Turn) {
+  // saying it again. It stays until the app has taken the new request.
+  async function retry(turn: Turn) {
     if (!enabled || busy) return;
-    setTurns((all) => all.filter((item) => item.id !== turn.id));
-    void submit("translate_text", {
+    const taken = await submit("translate_text", {
       text: turn.source,
       speaker: turn.from === "ko" ? "staff" : "patient",
     });
+    if (taken) setTurns((all) => all.filter((item) => item.id !== turn.id));
   }
 
+  // Returns whether the app took the request.
   async function submit(command: string, args: Record<string, unknown>) {
-    if (submitting.current) return;
+    if (submitting.current) return false;
     submitting.current = true;
     setPending(true);
     setError("");
@@ -296,8 +297,10 @@ export function Conversation() {
         setDraft((value) => value === draft ? "" : value);
         field.current?.focus();
       }
+      return true;
     } catch (err) {
       setError(typeof err === "string" ? err : "요청을 처리하지 못했습니다.");
+      return false;
     } finally {
       submitting.current = false;
       setPending(false);
@@ -356,8 +359,9 @@ export function Conversation() {
         }
         if (next.phase === "note") {
           setActive("auto");
-          // Only a turn that finished normally hands over to the queued side.
-          if (next.outcome !== "done") setNext(null);
+          // A cancelled or failed turn does not hand over to the queued side.
+          // One without a voice does: there is nothing to say again.
+          if (next.outcome !== "done" && next.outcome !== "silent") setNext(null);
         }
         setError("");
         setStatus(next);
@@ -537,7 +541,7 @@ export function Conversation() {
             turn={turn}
             copied={copied === turn.id}
             onCopy={() => void copy(turn)}
-            onRetry={enabled && !busy ? () => retry(turn) : undefined}
+            onRetry={enabled && !busy ? () => void retry(turn) : undefined}
           />
         ))}
         <li className="talk-end" aria-hidden ref={end} />

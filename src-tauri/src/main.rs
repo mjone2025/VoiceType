@@ -612,6 +612,7 @@ const BROKEN: &str =
 const MIC_START: Duration = Duration::from_secs(8);
 const MIC_GAP: Duration = Duration::from_secs(2);
 const MIC: &str = "마이크 입력이 끊겼습니다.";
+const SILENT: &str = "목소리가 들리지 않습니다. 마이크를 확인하세요.";
 async fn record(
     app: &AppHandle,
     window: &str,
@@ -651,7 +652,7 @@ async fn record(
         }
     }
     if !audible {
-        return Err("목소리가 들리지 않습니다. 마이크를 확인하세요.");
+        return Err(SILENT);
     }
     say(
         app,
@@ -1221,6 +1222,7 @@ fn launch_turn(
         let (note, outcome) = match result {
             Ok(()) => ("", "done"),
             Err(CANCEL) => ("", "cancelled"),
+            Err(SILENT) => (SILENT, "silent"),
             Err(err) => (err, "failed"),
         };
         let _ = app.emit_to(
