@@ -83,6 +83,36 @@ pub fn overlay_visible(window: &tauri::WebviewWindow, visible: bool) {
         }
     }
 }
+
+// Bring up a window with a title bar, restored if it was minimized. The field in
+// use keeps the keyboard focus unless `focus` is set.
+//
+// Tauri's own show would always take the focus. Its set_focus and hide do nothing
+// for a window that Tauri has not shown itself, so a window brought up here must
+// also get its focus here and be hidden with put_away.
+pub fn bring_up(window: &tauri::WebviewWindow, focus: bool) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    unsafe {
+        if IsIconic(hwnd.0) != 0 {
+            ShowWindow(hwnd.0, SW_SHOWNOACTIVATE);
+        }
+    }
+    overlay_visible(window, true);
+    if focus {
+        unsafe {
+            SetForegroundWindow(hwnd.0);
+        }
+    }
+}
+pub fn put_away(window: &tauri::WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        // Unlike SWP_HIDEWINDOW, this passes the focus on to the window behind.
+        unsafe {
+            ShowWindow(hwnd.0, SW_HIDE);
+        }
+    }
+}
+
 pub fn escape_down() -> bool {
     unsafe { GetAsyncKeyState(VK_ESCAPE as i32) < 0 }
 }

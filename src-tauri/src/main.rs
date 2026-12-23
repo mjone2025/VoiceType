@@ -552,7 +552,7 @@ enum Show {
     // In front, without taking the keyboard focus from the field in use.
     Quiet,
     // In front with the keyboard focus, when the user asked for the window:
-    // its left and right Ctrl keys only work while it has the focus.
+    // its talk keys only work while it has the focus.
     Focused,
 }
 
@@ -561,15 +561,8 @@ enum Show {
 // happens on a thread of its own.
 fn conversation(app: &AppHandle, show: Show) {
     let reveal = move |w: &tauri::WebviewWindow| {
-        if show == Show::Ready {
-            return;
-        }
-        if w.is_minimized().unwrap_or(false) {
-            let _ = w.unminimize();
-        }
-        platform::overlay_visible(w, true);
-        if show == Show::Focused {
-            let _ = w.set_focus();
+        if show != Show::Ready {
+            platform::bring_up(w, show == Show::Focused);
         }
     };
     if let Some(w) = app.get_webview_window(TALK) {
@@ -1517,8 +1510,9 @@ fn main() {
                 s.cfg.translate_shortcut.clear();
                 s.warning = TRANSLATE_CONFLICT.into();
             }
-            // The conversation window is built on first use.
-            let talks = s.cfg.enabled;
+            // With a translation shortcut the conversation window is ready before
+            // the first press. Otherwise it is built when it is first opened.
+            let talks = s.cfg.enabled && !s.cfg.translate_shortcut.is_empty();
             app.manage(Mutex::new(s));
             app.manage(Mutex::new(usage::Usage::load(
                 app.path().app_local_data_dir().ok(),
@@ -1574,11 +1568,16 @@ fn main() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
-                // A closed conversation is forgotten, and a turn still being
-                // spoken is cancelled so the microphone never runs unseen.
                 if window.label() == TALK {
-                    let _ = window.app_handle().emit_to(TALK, "clear", ());
+                    let app = window.app_handle();
+                    if let Some(talk) = app.get_webview_window(TALK) {
+                        platform::put_away(&talk);
+                    }
+                    // A closed conversation is forgotten, and a turn still being
+                    // spoken is cancelled so the microphone never runs unseen.
+                    let _ = app.emit_to(TALK, "clear", ());
+                } else {
+                    let _ = window.hide();
                 }
             }
         })
