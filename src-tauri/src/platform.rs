@@ -4,6 +4,7 @@ use windows::Win32::{System::Com::*, UI::Accessibility::*};
 use windows_sys::Win32::{
     Foundation::HWND,
     Security::Credentials::*,
+    System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -155,6 +156,13 @@ fn hotkey_flags(flags: u32, allow: bool, ours: &mut bool) -> Option<u32> {
     }
     *ours = true;
     Some(flags & !HOTKEY)
+}
+
+// For the thread that reads the microphone. cpal 0.16 tries the same, but it
+// passes a thread ID where Windows expects a handle, so nothing happens. At the
+// normal priority, programs that use the whole processor cut gaps into the sound.
+pub fn raise_thread_priority() {
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
 
 pub fn escape_down() -> bool {
@@ -491,6 +499,16 @@ mod tests {
         assert_ne!(hide & SWP_HIDEWINDOW, 0);
         assert_ne!(show & SWP_NOACTIVATE, 0);
         assert_ne!(hide & SWP_NOACTIVATE, 0);
+    }
+
+    #[test]
+    fn the_recording_thread_goes_before_busy_programs() {
+        use windows_sys::Win32::System::Threading::GetThreadPriority;
+        let raised = std::thread::spawn(|| {
+            raise_thread_priority();
+            unsafe { GetThreadPriority(GetCurrentThread()) }
+        });
+        assert_eq!(raised.join().unwrap(), THREAD_PRIORITY_TIME_CRITICAL);
     }
 
     #[test]

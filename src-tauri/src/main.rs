@@ -621,6 +621,17 @@ async fn record(
     lost: &std::cell::Cell<bool>,
 ) -> Result<()> {
     let mut mic = audio::start(&cfg.mic)?;
+    let peak = |pcm: &[u8]| {
+        let samples = pcm.as_chunks::<2>().0.iter();
+        samples
+            .map(|b| i16::from_le_bytes(*b).unsigned_abs())
+            .max()
+            .unwrap_or(0)
+    };
+    let send = |pcm| {
+        tx.try_send(pcm)
+            .map_err(|_| "네트워크가 느려 전사를 중단했습니다.")
+    };
     let mut audible = false;
     let mut started = false;
     let mut meter = Instant::now();
@@ -635,7 +646,7 @@ async fn record(
             frame=mic.frames.recv()=>{
                 let pcm=frame.ok_or(MIC)?;
                 started=true;
-                let peak=pcm.as_chunks::<2>().0.iter().map(|b|i16::from_le_bytes(*b).unsigned_abs()).max().unwrap_or(0);
+                let peak=peak(&pcm);
                 audible|=peak>64;
                 if meter.elapsed()>=Duration::from_millis(65){
                     let _=app.emit_to(window,"meter",((peak as f32)/6000.).min(1.));
@@ -645,10 +656,15 @@ async fn record(
                     let _ = app.emit_to("main", "usage-changed", ());
                     usage_tick = Instant::now();
                 }
-                tx.try_send(pcm).map_err(|_|"네트워크가 느려 전사를 중단했습니다.")?;
+                send(pcm)?;
             },
             _=sleep(if started { MIC_GAP } else { MIC_START })=>return Err(MIC),
         }
+    }
+    // What was recorded before the stop, but not read yet, is the end of the last word.
+    while let Ok(pcm) = mic.frames.try_recv() {
+        audible |= peak(&pcm) > 64;
+        send(pcm)?;
     }
     if !audible {
         return Err(SILENT);
