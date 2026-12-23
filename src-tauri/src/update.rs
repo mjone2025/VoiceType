@@ -187,6 +187,8 @@ pub async fn install_update(window: WebviewWindow, version: String) -> Result<()
     })).map_err(|_| INVALID)?.ok_or(CHANGED)?;
     let bytes = fetch(&client, &url, MAX_INSTALLER, 120).await?;
     update.verify(&bytes).map_err(|_| UNVERIFIED)?;
+    // A started installer ends this process without the usual exit event.
+    crate::platform::allow_shift_hotkeys(true);
     update
         .install(&bytes)
         .map_err(|_| "설치 프로그램을 시작할 수 없습니다. VoiceType을 다시 열어 시도하세요.")

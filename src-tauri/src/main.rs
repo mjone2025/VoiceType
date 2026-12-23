@@ -1277,6 +1277,17 @@ fn talk_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != TALK {
         return;
     }
+    if let tauri::WindowEvent::Focused(focused) = event {
+        // Talking with Shift must not open the Windows dialogs that Shift opens.
+        let shift = window.try_state::<Shared>().is_some_and(|state| {
+            let s = state.lock().unwrap();
+            [&s.cfg.staff_key, &s.cfg.patient_key]
+                .iter()
+                .any(|key| key.starts_with("Shift"))
+        });
+        platform::allow_shift_hotkeys(!(*focused && shift));
+        return;
+    }
     let closing = matches!(event, tauri::WindowEvent::CloseRequested { .. });
     if closing
         || (matches!(event, tauri::WindowEvent::Resized(_))
@@ -1600,8 +1611,13 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("VoiceType failed to start");
+        .build(tauri::generate_context!())
+        .expect("VoiceType failed to start")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                platform::allow_shift_hotkeys(true);
+            }
+        });
 }
 
 #[cfg(test)]

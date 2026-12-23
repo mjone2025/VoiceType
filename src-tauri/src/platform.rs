@@ -1,4 +1,5 @@
 use crate::Result;
+use std::sync::Mutex;
 use windows::Win32::{System::Com::*, UI::Accessibility::*};
 use windows_sys::Win32::{
     Foundation::HWND,
@@ -111,6 +112,49 @@ pub fn put_away(window: &tauri::WebviewWindow) {
             ShowWindow(hwnd.0, SW_HIDE);
         }
     }
+}
+
+// Windows offers Sticky Keys after five presses of Shift, and Filter Keys when
+// the right Shift is held for eight seconds. The conversation window is operated
+// with these keys, so both hotkeys are off while it is in use. Windows does not
+// save this change: if the app cannot undo it, signing out does.
+pub fn allow_shift_hotkeys(allow: bool) {
+    static OURS: Mutex<[bool; 2]> = Mutex::new([false; 2]);
+    let mut ours = OURS.lock().unwrap();
+    for (ours, (get, set, fields)) in ours.iter_mut().zip([
+        (SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, 2),
+        (SPI_GETFILTERKEYS, SPI_SETFILTERKEYS, 6),
+    ]) {
+        // STICKYKEYS and FILTERKEYS both start with their size and their flags.
+        let mut data = [0u32; 6];
+        let size = fields * size_of::<u32>() as u32;
+        data[0] = size;
+        unsafe {
+            if SystemParametersInfoW(get, size, data.as_mut_ptr().cast(), 0) == 0 {
+                continue;
+            }
+            if let Some(flags) = hotkey_flags(data[1], allow, ours) {
+                data[1] = flags;
+                SystemParametersInfoW(set, size, data.as_mut_ptr().cast(), 0);
+            }
+        }
+    }
+}
+
+// The flags to set, or None if they stay as they are. `ours` remembers that this
+// app switched the hotkey off: only then may it be switched on again.
+fn hotkey_flags(flags: u32, allow: bool, ours: &mut bool) -> Option<u32> {
+    const FEATURE_ON: u32 = 1; // SKF_STICKYKEYSON, FKF_FILTERKEYSON
+    const HOTKEY: u32 = 4; // SKF_HOTKEYACTIVE, FKF_HOTKEYACTIVE
+    if allow {
+        return std::mem::take(ours).then_some(flags | HOTKEY);
+    }
+    // Someone who uses the feature needs the hotkey to switch it off again.
+    if *ours || flags & FEATURE_ON != 0 || flags & HOTKEY == 0 {
+        return None;
+    }
+    *ours = true;
+    Some(flags & !HOTKEY)
 }
 
 pub fn escape_down() -> bool {
@@ -447,6 +491,23 @@ mod tests {
         assert_ne!(hide & SWP_HIDEWINDOW, 0);
         assert_ne!(show & SWP_NOACTIVATE, 0);
         assert_ne!(hide & SWP_NOACTIVATE, 0);
+    }
+
+    #[test]
+    fn only_our_own_change_to_the_shift_hotkeys_is_undone() {
+        // Flags of a PC that has never changed Sticky Keys: the hotkey is on.
+        let usual = 510;
+        let mut ours = false;
+        assert_eq!(hotkey_flags(usual, true, &mut ours), None);
+        assert_eq!(hotkey_flags(usual, false, &mut ours), Some(506));
+        assert_eq!(hotkey_flags(506, false, &mut ours), None);
+        assert_eq!(hotkey_flags(506, true, &mut ours), Some(usual));
+        assert_eq!(hotkey_flags(usual, true, &mut ours), None);
+        // Left alone: the feature is in use, or the hotkey is off already.
+        for flags in [usual | 1, 506] {
+            assert_eq!(hotkey_flags(flags, false, &mut ours), None);
+            assert_eq!(hotkey_flags(flags, true, &mut ours), None);
+        }
     }
 
     #[test]
