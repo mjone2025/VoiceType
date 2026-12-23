@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio;
 mod ctrl_shift;
-mod interpret;
 mod native_shortcut;
 mod openai;
 mod platform;
@@ -16,6 +15,7 @@ use serde_json::{json, Value};
 use settings::{valid_shortcut, valid_translate_shortcut, Mode, Settings};
 use std::{
     fs,
+    future::Future,
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -24,13 +24,14 @@ use std::{
     time::Duration,
 };
 use tauri::{
+    async_runtime::JoinHandle,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{mpsc, oneshot, watch},
     time::{sleep, Instant},
 };
 
@@ -252,7 +253,7 @@ struct State {
     super_monitor: Option<std::sync::mpsc::Sender<()>>,
     native: Option<native_shortcut::Binding>,
     // Dropping a sender cancels just that bubble's pending request.
-    translations: std::collections::HashMap<u64, tokio::sync::oneshot::Sender<()>>,
+    translations: std::collections::HashMap<u64, oneshot::Sender<()>>,
     active: Option<Session>,
     kept: Option<Kept>,
     warning: String,
@@ -696,11 +697,13 @@ async fn dictate(
         .filter(|code| !code.is_empty())
         .collect();
     let work = async {
+        let mut tail = openai::Tail::default();
         let (_, mut text) = tokio::try_join!(
             record(app, OVERLAY, &cfg, capture, tx, &lost),
-            openai::live(&key, &language, rx, &usage, |delta| {
+            openai::live(&key, &language, rx, &usage, |words| {
+                let words = tail.push(words);
                 if *action.borrow() == Action::Recording {
-                    status(app, "live", delta)
+                    status(app, "live", words)
                 }
             })
         )?;
@@ -789,11 +792,53 @@ async fn dictate(
 }
 
 const TRANSLATING: &str = "번역 중";
-const UNTRANSLATED: &str = "번역하지 못했습니다. 네트워크를 확인하고 다시 말해 주세요.";
+const UNTRANSLATED: &str = "번역하지 못했습니다. 네트워크를 확인하고 다시 시도하세요.";
 static TURN: AtomicU64 = AtomicU64::new(0);
 
-// The two explicit sides already identify the translation target. Keep one
-// remote session per turn so the next speaker never feeds the previous one.
+// Complete one bubble in the background with the event that `work` ends with,
+// unless the bubble was cancelled or cleared in the meantime.
+fn complete_turn(
+    app: AppHandle,
+    id: u64,
+    cancelled: oneshot::Receiver<()>,
+    work: impl Future<Output = Value> + Send + 'static,
+) -> JoinHandle<()> {
+    tauri::async_runtime::spawn(async move {
+        let event = tokio::select! {
+            biased;
+            _ = cancelled => None,
+            event = work => Some(event),
+        };
+        let state = app.state::<Shared>();
+        let pending = state.lock().unwrap().translations.remove(&id).is_some();
+        if let Some(event) = event.filter(|_| pending) {
+            let _ = app.emit_to(TALK, "turn", event);
+        }
+        app.state::<usage::Meter>().lock().unwrap().flush();
+        let _ = app.emit_to("main", "usage-changed", ());
+    })
+}
+
+// The last event of a turn whose words are known.
+async fn translated(
+    app: &AppHandle,
+    id: u64,
+    key: &str,
+    (from, to): (&str, &str),
+    other: &str,
+    text: &str,
+) -> Value {
+    let meter = app.state::<usage::Meter>();
+    match translate::translate(key, from, to, other, text, &meter).await {
+        Some(translation) => json!({"id":id,"phase":"done","translation":translation}),
+        None => json!({"id":id,"phase":"failed","failed":UNTRANSLATED}),
+    }
+}
+
+// The key that was pressed says who speaks, so the direction is known before the
+// first word. The words appear while they are spoken. They are translated when
+// the turn has ended, because the end of a sentence can reverse its meaning.
+// The next speaker does not wait for that: only the microphone is shared.
 async fn interpret_speech(
     app: &AppHandle,
     cfg: &Settings,
@@ -802,9 +847,10 @@ async fn interpret_speech(
     speaker: Speaker,
 ) -> Result<()> {
     let id = TURN.fetch_add(1, Ordering::SeqCst) + 1;
-    let (from, to) = speaker.direction("", &cfg.translate_language);
-    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let other = cfg.translate_language.clone();
+    let (cancel, cancelled) = oneshot::channel();
     {
+        let (from, to) = speaker.direction("", &other);
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         if *action.borrow() != Action::Recording {
@@ -822,47 +868,35 @@ async fn interpret_speech(
             }),
         );
     }
-    let (tx, rx) = mpsc::channel(500);
-    let target = to.to_owned();
+    let (tx, rx) = mpsc::channel(1000);
     let ui = app.clone();
-    let network = tauri::async_runtime::spawn(async move {
-        let meter = ui.state::<usage::Meter>();
-        let result = tokio::select! {
-            biased;
-            _ = cancelled => return,
-            result = interpret::stream(&key, &target, rx, &meter, |caption| {
-                let event = match caption {
-                    interpret::Caption::Original(delta) => json!({"id":id,"sourceDelta":delta}),
-                    interpret::Caption::Translation(delta) => json!({"id":id,"translationDelta":delta}),
-                };
-                let _ = ui.emit_to(TALK, "turn", event);
-            }) => result,
-        };
-        if ui
-            .state::<Shared>()
-            .lock()
-            .unwrap()
-            .translations
-            .remove(&id)
-            .is_some()
-        {
-            let event = match result {
-                Ok(()) => json!({"id":id,"phase":"done"}),
-                // Partial translations must never look final after an interruption.
-                Err(message) => json!({"id":id,"phase":"failed","translation":"","failed":message}),
-            };
+    let network = complete_turn(app.clone(), id, cancelled, async move {
+        let direction = speaker.direction("", &other);
+        let show = |event: Value| {
             let _ = ui.emit_to(TALK, "turn", event);
+        };
+        let meter = ui.state::<usage::Meter>();
+        let heard = openai::live(&key, &[direction.0], rx, &meter, |words| {
+            show(json!({"id":id,"sourceDelta":words}))
+        })
+        .await;
+        match heard {
+            Ok(text) => {
+                show(json!({"id":id,"source":text}));
+                translated(&ui, id, &key, direction, &other, &text).await
+            }
+            // Half a sentence can say the opposite, so it is not kept to be translated.
+            Err(reason) => json!({"id":id,"phase":"failed","source":"","failed":reason}),
         }
-        meter.lock().unwrap().flush();
-        let _ = ui.emit_to("main", "usage-changed", ());
     });
     let lost = std::cell::Cell::new(false);
-    // Retain the last sender until the bubble is marked as finishing.
-    // A successful capture detaches the network task to drain session.closed.
     let mic_action = action.clone();
+    // The last sender stays here until the bubble is marked as finishing, so
+    // that mark never arrives after the translation.
     let capture = tokio::select! {
         biased;
         _ = action.wait_for(|a| *a == Action::Cancel) => Err(CANCEL),
+        // The transcription failed before the turn ended. Its bubble says why.
         finished = network => match finished {
             Ok(()) => return Ok(()),
             Err(_) => Err(UNTRANSLATED),
@@ -870,11 +904,12 @@ async fn interpret_speech(
         result = record(app, TALK, cfg, mic_action, tx.clone(), &lost) => result,
     };
     if let Err(message) = capture {
-        app.state::<Shared>()
-            .lock()
-            .unwrap()
-            .translations
-            .remove(&id);
+        let state = app.state::<Shared>();
+        let pending = state.lock().unwrap().translations.remove(&id).is_some();
+        if !pending && message != CANCEL {
+            // The microphone only stopped because the transcription had failed.
+            return Ok(());
+        }
         let _ = app.emit_to(TALK, "turn", json!({"id":id,"removed":true}));
         return Err(message);
     }
@@ -883,8 +918,9 @@ async fn interpret_speech(
     Ok(())
 }
 
-// Typed text and the old auto-detect shortcut use text translation.
-// The latter must see a transcript before it knows the target language.
+// One turn of the conversation. Typed text, and speech started with the old
+// translation shortcut, has no key that names the speaker. The language of the
+// words themselves decides then.
 async fn converse(
     app: &AppHandle,
     cfg: Settings,
@@ -909,11 +945,13 @@ async fn converse(
             let (tx, rx) = mpsc::channel(1000);
             let lost = std::cell::Cell::new(false);
             let spoken = &["ko", other];
+            let mut tail = openai::Tail::default();
             let (_, text) = tokio::try_join!(
                 record(app, TALK, &cfg, action.clone(), tx, &lost),
-                openai::live(&key, spoken, rx, &usage, |delta| {
+                openai::live(&key, spoken, rx, &usage, |words| {
+                    let words = tail.push(words);
                     if *action.borrow() == Action::Recording {
-                        say(app, TALK, "live", delta)
+                        say(app, TALK, "live", words)
                     }
                 })
             )?;
@@ -948,7 +986,7 @@ fn queue_translation(
     speaker: Speaker,
 ) -> Result<()> {
     let id = TURN.fetch_add(1, Ordering::SeqCst) + 1;
-    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (cancel, cancelled) = oneshot::channel();
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
@@ -971,31 +1009,10 @@ fn queue_translation(
         }
         s.translations.insert(id, cancel);
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let meter = app.state::<usage::Meter>();
-        let (from, to) = speaker.direction(&text, &other);
-        let result = tokio::select! {
-            biased;
-            _ = cancelled => return,
-            response = translate::translate(&key, from, to, &other, &text, &meter) => response,
-        };
-        if app
-            .state::<Shared>()
-            .lock()
-            .unwrap()
-            .translations
-            .remove(&id)
-            .is_some()
-        {
-            let event = match result {
-                Some(translation) => json!({"id":id,"translation":translation}),
-                None => json!({"id":id,"failed":UNTRANSLATED}),
-            };
-            let _ = app.emit_to(TALK, "turn", event);
-        }
-        meter.lock().unwrap().flush();
-        let _ = app.emit_to("main", "usage-changed", ());
+    let ui = app.clone();
+    complete_turn(app.clone(), id, cancelled, async move {
+        let direction = speaker.direction(&text, &other);
+        translated(&ui, id, &key, direction, &other, &text).await
     });
     Ok(())
 }

@@ -4,16 +4,12 @@ use time::{Date, OffsetDateTime};
 
 pub const PCM_PER_SECOND: usize = 24_000 * 2;
 const USD_PER_MINUTE: f64 = 0.017;
-// Budget for both realtime interpretation and the optional original captions.
-const TRANSLATION_USD_PER_MINUTE: f64 = 0.034 + 0.017;
 
 // Keep only three running totals. No keys, transcripts or individual sessions.
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 struct Period {
     start: i32,
     audio_bytes: u64,
-    #[serde(default)]
-    translation_bytes: u64,
     correction_nanos: u64,
 }
 
@@ -54,12 +50,10 @@ pub struct Estimate {
 
 impl From<Period> for Estimate {
     fn from(period: Period) -> Self {
-        let ordinary = period.audio_bytes as f64 / PCM_PER_SECOND as f64;
-        let translated = period.translation_bytes as f64 / PCM_PER_SECOND as f64;
+        let seconds = period.audio_bytes as f64 / PCM_PER_SECOND as f64;
         Self {
-            seconds: ordinary + translated,
-            usd: (ordinary * USD_PER_MINUTE + translated * TRANSLATION_USD_PER_MINUTE) / 60.0
-                + period.correction_nanos as f64 / 1e9,
+            seconds,
+            usd: seconds * USD_PER_MINUTE / 60.0 + period.correction_nanos as f64 / 1e9,
         }
     }
 }
@@ -126,15 +120,6 @@ impl Usage {
         self.dirty = true;
     }
 
-    pub fn translated_audio(&mut self, bytes: usize) {
-        let totals = &mut self.totals;
-        totals.add(local_date(), 0, 0);
-        for period in [&mut totals.today, &mut totals.week, &mut totals.month] {
-            period.translation_bytes = period.translation_bytes.saturating_add(bytes as u64);
-        }
-        self.dirty = true;
-    }
-
     pub fn correction(&mut self, input: u64, cached: u64, output: u64) {
         // GPT-6 Luna costs $0.10 / $0.01 cached / $0.50 per million tokens.
         let cached = cached.min(input);
@@ -192,22 +177,6 @@ mod tests {
         assert!((usage.today_estimate().usd - 0.05165).abs() < 1e-10);
         usage.correction(1500, 1000, 1000);
         assert!((usage.today_estimate().usd - 0.05221).abs() < 1e-10);
-    }
-
-    #[test]
-    fn realtime_translation_counts_time_once_and_reads_old_files() {
-        let old: Period =
-            serde_json::from_str(r#"{"start":0,"audio_bytes":48000,"correction_nanos":0}"#)
-                .unwrap();
-        assert_eq!(old.translation_bytes, 0);
-        let mut meter = Usage::default();
-        meter.audio(60 * PCM_PER_SECOND);
-        meter.translated_audio(60 * PCM_PER_SECOND);
-        let summary = meter.summary(local_date());
-        for period in [summary.today, summary.week, summary.month] {
-            assert_eq!(period.seconds, 120.0);
-            assert!((period.usd - 0.068).abs() < 1e-10);
-        }
     }
 
     #[test]

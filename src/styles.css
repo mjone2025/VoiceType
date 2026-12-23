@@ -845,20 +845,6 @@ button:disabled {
     background: #eef4f0;
   }
 }
-.turn-label .interim {
-  font-size: 12px;
-  font-weight: 600;
-  color: #78511b;
-}
-.turns li[aria-busy="true"] .means:not(.pending)::after {
-  content: "";
-  display: inline-block;
-  vertical-align: -0.08em;
-  height: 1em;
-  width: 2px;
-  margin-left: 4px;
-  background: currentColor;
-}
 .turns .speaker-name {
   color: var(--green);
   font-size: 12px;

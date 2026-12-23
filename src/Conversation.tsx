@@ -34,51 +34,52 @@ export const languages: Record<
     label: string;
     native: string;
     stop: string;
-    draft: string;
     placeholder: string;
     guide: string;
     notice: string;
     // Shown while it is their turn, so they know the microphone is on.
     speakNow: string;
     listening: string;
+    // Shown while they wait for the other side's words.
+    translating: string;
   }
 > = {
   en: {
-    native: "English", stop: "Stop", draft: "Draft", placeholder: "Type a message",
+    native: "English", stop: "Stop", placeholder: "Type a message",
     guide: "Tap English to speak. Tap again to finish.",
-    speakNow: "Please speak now", listening: "Listening…",
+    speakNow: "Please speak now", listening: "Listening…", translating: "Translating…",
     label: "영어 (English)",
     notice: "This is an AI translation and may contain errors.",
   },
   zh: {
-    native: "中文", stop: "结束", draft: "暂译", placeholder: "输入消息",
+    native: "中文", stop: "结束", placeholder: "输入消息",
     guide: "点击中文按钮开始说话，再点一次结束。", label: "중국어 (中文)", notice: "这是AI翻译，可能有误。",
-    speakNow: "请现在说话", listening: "正在听…" },
+    speakNow: "请现在说话", listening: "正在听…", translating: "正在翻译…" },
   ja: {
-    native: "日本語", stop: "終了", draft: "仮訳", placeholder: "メッセージを入力",
+    native: "日本語", stop: "終了", placeholder: "メッセージを入力",
     guide: "日本語のボタンを押して話し、もう一度押すと終了します。",
-    speakNow: "どうぞお話しください", listening: "聞いています…",
+    speakNow: "どうぞお話しください", listening: "聞いています…", translating: "翻訳中…",
     label: "일본어 (日本語)",
     notice: "AIによる翻訳のため、誤りが含まれる場合があります。",
   },
   vi: {
-    native: "Tiếng Việt", stop: "Dừng", draft: "Bản tạm", placeholder: "Nhập tin nhắn",
+    native: "Tiếng Việt", stop: "Dừng", placeholder: "Nhập tin nhắn",
     guide: "Nhấn Tiếng Việt để nói. Nhấn lần nữa để kết thúc.",
-    speakNow: "Xin mời nói", listening: "Đang nghe…",
+    speakNow: "Xin mời nói", listening: "Đang nghe…", translating: "Đang dịch…",
     label: "베트남어 (Tiếng Việt)",
     notice: "Đây là bản dịch bằng AI và có thể có sai sót.",
   },
   ru: {
-    native: "Русский", stop: "Стоп", draft: "Черновик", placeholder: "Введите сообщение",
+    native: "Русский", stop: "Стоп", placeholder: "Введите сообщение",
     guide: "Нажмите «Русский», чтобы говорить. Нажмите ещё раз, чтобы закончить.",
-    speakNow: "Говорите, пожалуйста", listening: "Слушаю…",
+    speakNow: "Говорите, пожалуйста", listening: "Слушаю…", translating: "Перевожу…",
     label: "러시아어 (Русский)",
     notice: "Это перевод, выполненный ИИ. В нём возможны ошибки.",
   },
   fr: {
-    native: "Français", stop: "Terminer", draft: "Brouillon", placeholder: "Saisissez un message",
+    native: "Français", stop: "Terminer", placeholder: "Saisissez un message",
     guide: "Appuyez sur Français pour parler. Appuyez à nouveau pour terminer.",
-    speakNow: "Vous pouvez parler", listening: "Écoute en cours…",
+    speakNow: "Vous pouvez parler", listening: "Écoute en cours…", translating: "Traduction en cours…",
     label: "프랑스어 (Français)",
     notice: "Ceci est une traduction automatique par IA et peut contenir des erreurs.",
   },
@@ -97,8 +98,8 @@ type Turn = {
 type TurnEvent = Partial<Turn> & {
   id: number;
   removed?: boolean;
+  // The next words of a turn that is still being spoken.
   sourceDelta?: string;
-  translationDelta?: string;
 };
 type Speaker = "staff" | "patient" | "auto";
 type Status = {
@@ -127,10 +128,9 @@ function updateTurns(all: Turn[], event: TurnEvent): Turn[] {
   }
   const turn = all[at];
   if (turn.phase === "done" || turn.phase === "failed") return all;
-  const { sourceDelta, translationDelta, ...changes } = event;
+  const { sourceDelta, ...changes } = event;
   const next = { ...turn, ...changes };
   if (sourceDelta) next.source += sourceDelta;
-  if (translationDelta) next.translation = (next.translation ?? "") + translationDelta;
   const result = all.slice();
   result[at] = next;
   return result;
@@ -152,20 +152,14 @@ function Bubble({
   onRetry?: () => void;
 }) {
   const staff = turn.from === "ko";
-  const interim = turn.phase === "listening" || turn.phase === "finishing";
   const language = languages[staff ? turn.to : turn.from] ?? languages.en;
-  const done = !interim && !turn.failed && !!turn.translation;
+  const done = !turn.failed && !!turn.translation;
   return (
-    <li className={staff ? "ours" : "theirs"} aria-busy={interim}>
+    <li className={staff ? "ours" : "theirs"} aria-busy={!done && !turn.failed}>
       <div className="turn-label">
         <span className="speaker-name" lang={turn.from}>
           {staff ? "한국어" : language.native}
         </span>
-        {interim && (
-          <span className="interim">
-            {turn.phase === "finishing" ? "마무리 중" : "임시 번역"} · {language.draft}
-          </span>
-        )}
         {done && (
           <button
             type="button"
@@ -189,15 +183,18 @@ function Bubble({
             </button>
           )}
         </p>
-      ) : turn.translation ? (
+      ) : done ? (
         <p className="means" lang={turn.to}>{turn.translation}</p>
-      ) : turn.phase === "listening" && !turn.source ? (
+      ) : turn.phase === "listening" ? (
         // The speaker reads this, so it is in the speaker's language.
         <p className="means pending" lang={turn.from}>
           {!hearing ? "…" : staff ? "듣고 있어요…" : language.listening}
         </p>
       ) : (
-        <p className="means pending">번역 중…</p>
+        // The other person waits for this, so it is in theirs.
+        <p className="means pending" lang={turn.to}>
+          {staff ? language.translating : "번역 중…"}
+        </p>
       )}
     </li>
   );
@@ -318,7 +315,7 @@ export function Conversation() {
       return;
     }
     if (busy) {
-      // The other side answers: end this turn, then start theirs once it is translated.
+      // The other side answers: end this turn, then start theirs.
       if (speaker === active || speaker === "auto") return;
       setNext((queued) => (queued === speaker ? null : speaker));
       if (live) void invoke("conversation_mic", { speaker: active, stop: true }).catch(() => {});
@@ -515,7 +512,7 @@ export function Conversation() {
       </div>
       <p className="talk-notice">
         <span lang={use.language}>{other.notice}</span>
-        <span>말하는 동안에는 임시 번역입니다. 중요한 내용은 다시 확인하세요.</span>
+        <span>AI 번역이라 틀릴 수 있습니다. 중요한 내용은 다시 확인하세요.</span>
       </p>
       <ol className="turns" aria-live="polite">
         {!turns.length && !busy && (
@@ -523,7 +520,7 @@ export function Conversation() {
             {enabled ? (
               <>
                 <strong>말할 사람의 언어 버튼을 누르고 말하세요.</strong>
-                <span>말하는 동안 번역이 표시됩니다. 같은 버튼을 다시 눌러 마치세요.</span>
+                <span>말을 마치고 같은 버튼을 다시 누르면 번역됩니다.</span>
                 <span className="talk-keys">
                   <kbd>{staffKey}</kbd> 한국어
                   <i aria-hidden />
@@ -599,7 +596,11 @@ export function Conversation() {
           ) : (
             <span>OpenAI로 전송됩니다. 개인정보는 제외하세요.</span>
           )}
-          {!live && <small className="talk-cost" title="음성 번역 $0.034 + 원문 전사 $0.017 별도 과금 가정">음성 번역 · 분당 약 $0.051</small>}
+          {!live && (
+            <small className="talk-cost" title="말한 시간만큼 드는 요금입니다. 번역 요금은 문장마다 $0.001보다 적습니다.">
+              음성 번역 · 분당 약 $0.017
+            </small>
+          )}
         </div>
         <div className="speakers">
           {mic("staff")}
